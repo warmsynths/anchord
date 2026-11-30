@@ -13,8 +13,26 @@ export interface PathfindingOptions {
   candidateSource?: (symbol: string) => Voicing[];
 }
 
-function withinFretWindow(v: Voicing, window: FretWindow): boolean {
+export function withinFretWindow(v: Voicing, window: FretWindow): boolean {
   return frettedNotes(v).every((n) => n.fret >= window.min && n.fret <= window.max);
+}
+
+/**
+ * All known voicings for `symbol`, optionally narrowed to a fret window
+ * (e.g. a UI "neck zone"). Falls back to the unfiltered list rather than
+ * stranding the caller with nothing, if every known shape lies outside the
+ * window. Exported for UIs that want the same candidate set `findSmoothestPath`
+ * would consider at a given position -- e.g. to build a voicing-swap menu.
+ */
+export function candidatesForSymbol(
+  symbol: string,
+  fretWindow?: FretWindow,
+  candidateSource: (symbol: string) => Voicing[] = voicingsFor,
+): Voicing[] {
+  const cands = candidateSource(symbol);
+  if (!fretWindow) return cands;
+  const inWindow = cands.filter((c) => withinFretWindow(c, fretWindow));
+  return inWindow.length ? inWindow : cands;
 }
 
 function candidatesForStep(
@@ -25,16 +43,7 @@ function candidatesForStep(
 ): Voicing[] {
   const locked = constraints?.locked?.find((l) => l.index === index);
   if (locked) return [locked.voicing];
-
-  let cands = candidateSource(symbol);
-  if (constraints?.fretWindow) {
-    const inWindow = cands.filter((c) => withinFretWindow(c, constraints.fretWindow!));
-    // Prefer shapes that honor the window, but don't strand the caller with
-    // no voicing at all just because every known shape for this chord lies
-    // outside it.
-    if (inWindow.length) cands = inWindow;
-  }
-  return cands;
+  return candidatesForSymbol(symbol, constraints?.fretWindow, candidateSource);
 }
 
 /**

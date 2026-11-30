@@ -1,28 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { findSmoothestPath, findTopPaths, RICHNESS_BIAS } from './pathfinding.ts';
+import { findSmoothestPath, findTopPaths, selectionBonus } from './pathfinding.ts';
 import { voicingsFor } from './dataset.ts';
 import { scoreTransition } from './scoring.ts';
+import { DEFAULT_CONFIG, type EngineConfig } from './config.ts';
 import { richness } from './voicing.ts';
 import type { Voicing } from './types.ts';
 
 const PROGRESSION = ['Cmaj7', 'Am7', 'Dm7', 'G7'];
 
-/** The exact objective findSmoothestPath's DP minimizes: transitions minus a richness bonus per step. */
-function combinedObjective(voicings: Voicing[]): number {
-  let total = -RICHNESS_BIAS * richness(voicings[0]!);
+/** The exact objective findSmoothestPath's DP minimizes for a given config. */
+function combinedObjective(voicings: Voicing[], config: EngineConfig = DEFAULT_CONFIG): number {
+  let total = -selectionBonus(voicings[0]!, config);
   for (let i = 1; i < voicings.length; i++) {
-    total += scoreTransition(voicings[i - 1]!, voicings[i]!).total - RICHNESS_BIAS * richness(voicings[i]!);
+    total += scoreTransition(voicings[i - 1]!, voicings[i]!).total - selectionBonus(voicings[i]!, config);
   }
   return total;
 }
 
 /** Brute-forces every candidate combination to find the true minimum of `combinedObjective`. */
-function bruteForceMinimum(symbols: string[]): number {
+function bruteForceMinimum(symbols: string[], config: EngineConfig = DEFAULT_CONFIG): number {
   const candidateLists = symbols.map((s) => voicingsFor(s));
   let best = Infinity;
   function recurse(i: number, chosen: Voicing[]): void {
     if (i === candidateLists.length) {
-      best = Math.min(best, combinedObjective(chosen));
+      best = Math.min(best, combinedObjective(chosen, config));
       return;
     }
     for (const cand of candidateLists[i]!) recurse(i + 1, [...chosen, cand]);
@@ -48,20 +49,33 @@ describe('findSmoothestPath', () => {
     expect(path.totalCost).toBeCloseTo(sum);
   });
 
-  it('finds the true minimum of its objective, verified by brute force over every candidate combination', () => {
+  it('finds the true minimum of its objective at the default (neutral) config, verified by brute force', () => {
     const best = findSmoothestPath(PROGRESSION);
     expect(combinedObjective(best.steps.map((s) => s.voicing))).toBeCloseTo(bruteForceMinimum(PROGRESSION));
+  });
+
+  it('finds the true minimum of its objective with a non-default richnessBias, verified by brute force', () => {
+    const config = { richnessBias: 1 };
+    const best = findSmoothestPath(PROGRESSION, { config });
+    const fullConfig = { ...DEFAULT_CONFIG, ...config };
+    expect(combinedObjective(best.steps.map((s) => s.voicing), fullConfig)).toBeCloseTo(bruteForceMinimum(PROGRESSION, fullConfig));
+  });
+
+  it('richnessBias toward +1 never picks a lower-richness voicing than richnessBias toward -1, for the same chord', () => {
+    const triads = findSmoothestPath(['Cmaj7'], { config: { richnessBias: -1 } });
+    const colorful = findSmoothestPath(['Cmaj7'], { config: { richnessBias: 1 } });
+    expect(richness(colorful.steps[0]!.voicing)).toBeGreaterThanOrEqual(richness(triads.steps[0]!.voicing));
   });
 
   it('honors a locked voicing at a given index', () => {
     const candidates = voicingsFor('Am7');
     const forced = candidates[candidates.length - 1]!;
-    const path = findSmoothestPath(PROGRESSION, { locked: [{ index: 1, voicing: forced }] });
+    const path = findSmoothestPath(PROGRESSION, { constraints: { locked: [{ index: 1, voicing: forced }] } });
     expect(path.steps[1]!.voicing).toBe(forced);
   });
 
   it('honors a fret window when a shape fits inside it', () => {
-    const path = findSmoothestPath(['Cmaj7'], { fretWindow: { min: 7, max: 10 } });
+    const path = findSmoothestPath(['Cmaj7'], { constraints: { fretWindow: { min: 7, max: 10 } } });
     const notesOutsideWindow = path.steps[0]!.voicing.frets.some((f) => typeof f === 'number' && f > 0 && (f < 7 || f > 10));
     expect(notesOutsideWindow).toBe(false);
   });
@@ -76,10 +90,10 @@ describe('findSmoothestPath', () => {
 });
 
 describe('findTopPaths', () => {
-  it('returns the best path first', () => {
+  it('returns the smoothest (lowest totalCost) path first, at least as good as the DP-optimal pick', () => {
     const [first] = findTopPaths(PROGRESSION, 3);
     const best = findSmoothestPath(PROGRESSION);
-    expect(first!.totalCost).toBeCloseTo(best.totalCost);
+    expect(first!.totalCost).toBeLessThanOrEqual(best.totalCost + 1e-9);
   });
 
   it('returns up to `count` genuinely distinct voicing sequences', () => {
@@ -100,7 +114,7 @@ describe('findTopPaths', () => {
   it('does not vary a position the caller already locked', () => {
     const candidates = voicingsFor('Am7');
     const forced = candidates[0]!;
-    const paths = findTopPaths(PROGRESSION, 3, { locked: [{ index: 1, voicing: forced }] });
+    const paths = findTopPaths(PROGRESSION, 3, { constraints: { locked: [{ index: 1, voicing: forced }] } });
     for (const p of paths) {
       expect(p.steps[1]!.voicing).toBe(forced);
     }

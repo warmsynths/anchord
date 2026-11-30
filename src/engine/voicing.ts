@@ -107,3 +107,23 @@ export function richness(v: Voicing): number {
 export function fingerAt(v: Voicing, string: StringIndex): Finger | null {
   return v.fingers[string];
 }
+
+/**
+ * How hard this one shape is to physically play, independent of whatever
+ * came before or after it: barre chords are harder than open ones, a wide
+ * stretch is harder than a tight one, more fingers in use is harder than
+ * fewer. This is deliberately not about the chord's sound (see `richness`)
+ * -- a plain open barre chord can easily out-score a compact color chord
+ * here. Not user-configurable; it's a fixed, modest nudge, same for everyone.
+ */
+export function difficulty(v: Voicing): number {
+  const notes = frettedNotes(v);
+  if (!notes.length) return 0;
+
+  const barreCost = v.barre ? 2 : 0;
+  const frets = notes.map((n) => n.fret);
+  const span = Math.max(...frets) - Math.min(...frets);
+  const fingerCount = usedFingers(v).size;
+
+  return barreCost + span + Math.max(0, fingerCount - 1) * 0.5;
+}

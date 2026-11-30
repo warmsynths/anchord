@@ -15,7 +15,8 @@ export interface Barre {
   fret: number;
   fromString: StringIndex;
   toString: StringIndex;
-  finger: 1 | 'T';
+  /** Usually the index finger, but a partial barre (e.g. a ring or pinky mini-barre) uses another. */
+  finger: 1 | 2 | 3 | 4 | 'T';
 }
 
 /**
@@ -39,12 +40,12 @@ export interface Voicing {
 
 export type ChordQuality =
   | 'maj' | 'min' | 'dim' | 'aug'
-  | '6' | 'm6'
+  | '6' | 'm6' | '6/9' | 'm6/9'
   | '7' | 'maj7' | 'm7' | 'mMaj7' | 'dim7' | 'm7b5'
-  | '9' | 'maj9' | 'm9'
-  | '11' | '13'
+  | '9' | 'maj9' | 'm9' | 'mMaj9'
+  | '11' | '13' | 'maj11' | 'maj13' | 'm11' | 'm13' | 'mMaj11'
   | 'sus2' | 'sus4' | '7sus4'
-  | 'add9' | '6/9';
+  | 'add9' | 'mAdd9';
 
 export interface ChordAlteration {
   /** Scale degree being altered, e.g. 5, 9, 11. */

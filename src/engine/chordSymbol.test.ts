@@ -67,6 +67,33 @@ describe('parseChordSymbol', () => {
     expect(parseChordSymbol('Dsus')).toMatchObject({ quality: 'sus4' });
   });
 
+  it('parses maj11/maj13 without truncating to plain maj', () => {
+    expect(parseChordSymbol('Cmaj11')).toMatchObject({ quality: 'maj11' });
+    expect(parseChordSymbol('Cmaj13')).toMatchObject({ quality: 'maj13' });
+  });
+
+  it('parses m11/m13 without stopping at the lone-m minor fallback', () => {
+    expect(parseChordSymbol('Dm11')).toMatchObject({ quality: 'm11' });
+    expect(parseChordSymbol('Dm13')).toMatchObject({ quality: 'm13' });
+  });
+
+  it('parses minor 6/9 distinctly from plain m6', () => {
+    expect(parseChordSymbol('Am6/9')).toMatchObject({ quality: 'm6/9' });
+    expect(parseChordSymbol('Am69')).toMatchObject({ quality: 'm6/9' });
+    expect(parseChordSymbol('Am6')).toMatchObject({ quality: 'm6' });
+  });
+
+  it('parses minor-major 9 and 11 distinctly from minor-major 7', () => {
+    expect(parseChordSymbol('CmMaj9')).toMatchObject({ quality: 'mMaj9' });
+    expect(parseChordSymbol('CmMaj11')).toMatchObject({ quality: 'mMaj11' });
+    expect(parseChordSymbol('CmMaj7')).toMatchObject({ quality: 'mMaj7' });
+  });
+
+  it('parses minor add9 distinctly from plain minor', () => {
+    expect(parseChordSymbol('Cmadd9')).toMatchObject({ quality: 'mAdd9' });
+    expect(parseChordSymbol('Cm')).toMatchObject({ quality: 'min' });
+  });
+
   it('normalizes unicode flats, sharps and the triangle for maj7', () => {
     expect(parseChordSymbol('B♭')).toMatchObject({ root: 'Bb', quality: 'maj' });
     expect(parseChordSymbol('CΔ')).toMatchObject({ root: 'C', quality: 'maj7' });

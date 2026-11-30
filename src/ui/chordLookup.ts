@@ -2,6 +2,41 @@ import type { FretWindow, Voicing } from '../engine/types.ts';
 import { parseChordSymbol } from '../engine/chordSymbol.ts';
 import { DATASET, voicingsFor } from '../engine/dataset.ts';
 import { withinFretWindow } from '../engine/pathfinding.ts';
+import { difficulty } from '../engine/voicing.ts';
+
+/**
+ * At most this many shapes per *quality* survive into the candidate pool
+ * (ties broken by physical ease). The imported chords-db data can offer
+ * dozens of positions for a single quality, and a bare triad's pool spans
+ * several qualities on top of that -- left uncapped, both the DP (run on
+ * every render) and the swap tray (meant for a human to scan) blow up.
+ * Capping per quality, not overall, keeps every quality in a chord family
+ * represented, so the richness slider still has real choices to make.
+ *
+ * The cap is tighter when multiple qualities are in play (a bare "C"
+ * spanning its whole major family) than when the user named one exact
+ * quality ("Cmaj7"): an exact lookup has only one quality group to begin
+ * with, so a more generous cap there costs nothing performance-wise but
+ * gives the swap tray more real alternatives to show.
+ */
+const MAX_PER_QUALITY_SINGLE = 5;
+const MAX_PER_QUALITY_FAMILY = 2;
+
+function capPerQuality(pool: Voicing[]): Voicing[] {
+  const byQuality = new Map<string, Voicing[]>();
+  for (const v of pool) {
+    const list = byQuality.get(v.chord.quality) ?? [];
+    list.push(v);
+    byQuality.set(v.chord.quality, list);
+  }
+  const max = byQuality.size > 1 ? MAX_PER_QUALITY_FAMILY : MAX_PER_QUALITY_SINGLE;
+  const capped: Voicing[] = [];
+  for (const list of byQuality.values()) {
+    list.sort((a, b) => difficulty(a) - difficulty(b));
+    capped.push(...list.slice(0, max));
+  }
+  return capped;
+}
 
 /**
  * Qualities a bare major/minor token is open to being "upgraded" into, so
@@ -39,5 +74,5 @@ export function candidatesForToken(token: string, fretWindow: FretWindow): Voici
   }
   if (!pool.length) return [];
   const inWindow = pool.filter((v) => withinFretWindow(v, fretWindow));
-  return inWindow.length ? inWindow : pool;
+  return capPerQuality(inWindow.length ? inWindow : pool);
 }

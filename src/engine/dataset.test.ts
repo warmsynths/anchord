@@ -29,7 +29,8 @@ describe('voicingsFor', () => {
     expect(forC).toBe(true);
   });
 
-  it('returns an empty array for a root/quality combination not in the library', () => {
-    expect(voicingsFor('F#dim7')).toEqual([]);
+  it('returns an empty array for a root/quality/alteration combination not in the library', () => {
+    // No source in the dataset carries compound alterations like this one.
+    expect(voicingsFor('C7#9b13')).toEqual([]);
   });
 });

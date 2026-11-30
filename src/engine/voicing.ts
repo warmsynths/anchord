@@ -86,7 +86,8 @@ export function usedFingers(v: Voicing): Set<1 | 2 | 3 | 4 | 'T'> {
 }
 
 const COLORFUL_QUALITIES = new Set([
-  '6', 'm6', '9', 'maj9', 'm9', '11', '13', 'add9', '6/9', 'sus2', 'sus4', '7sus4', 'mMaj7',
+  '6', 'm6', '6/9', 'm6/9', '9', 'maj9', 'm9', 'mMaj9', '11', '13', 'maj11', 'maj13', 'm11', 'm13', 'mMaj11',
+  'add9', 'mAdd9', 'sus2', 'sus4', '7sus4', 'mMaj7',
 ]);
 
 /**

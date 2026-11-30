@@ -4,7 +4,15 @@ const NOTE_RE = /^[A-G][#b]?/;
 
 /** Quality tokens, tried in this order (most specific / longest first). */
 const QUALITY_PATTERNS: Array<[RegExp, ChordQuality]> = [
+  // minor-major family -- must precede the plain "maj7" checks below, since
+  // e.g. "mmaj7" would otherwise never reach them (it starts with "m").
+  [/^m(?:in)?maj11/i, 'mMaj11'],
+  [/^m(?:in)?maj9/i, 'mMaj9'],
   [/^m(?:in)?maj7/i, 'mMaj7'],
+  // "maj11"/"maj13" must precede plain "maj7"/"maj9"/"maj" -- those would
+  // otherwise consume just the "maj" prefix and silently drop the "11"/"13".
+  [/^maj11/i, 'maj11'],
+  [/^maj13/i, 'maj13'],
   [/^maj9/i, 'maj9'],
   [/^maj7/i, 'maj7'],
   [/^m7b5/i, 'm7b5'],
@@ -15,10 +23,18 @@ const QUALITY_PATTERNS: Array<[RegExp, ChordQuality]> = [
   [/^[oø°]/, 'dim'],
   [/^aug/i, 'aug'],
   [/^\+/, 'aug'],
+  // "m11"/"m13" must precede the lone-"m" catch-all at the bottom.
+  [/^m11/i, 'm11'],
+  [/^m13/i, 'm13'],
   [/^m9/i, 'm9'],
+  // "m6/9"/"m69" must precede the plain "m6" check below.
+  [/^m6\/9/i, 'm6/9'],
+  [/^m69/i, 'm6/9'],
   [/^m6/i, 'm6'],
   [/^m7/i, 'm7'],
   [/^min7/i, 'm7'],
+  // "madd9" must precede the lone-"m" catch-all.
+  [/^madd9/i, 'mAdd9'],
   [/^6\/9/, '6/9'],
   [/^69/, '6/9'],
   [/^add9/i, 'add9'],

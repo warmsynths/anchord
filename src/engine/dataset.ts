@@ -1,6 +1,7 @@
 import type { Barre, Finger, FretPosition, Voicing } from './types.ts';
 import { parseChordSymbol } from './chordSymbol.ts';
 import { assertValidVoicing } from './voicing.ts';
+import { IMPORTED_DATASET } from './importedDataset.ts';
 
 type SixFrets = [FretPosition, FretPosition, FretPosition, FretPosition, FretPosition, FretPosition];
 type SixFingers = [Finger | null, Finger | null, Finger | null, Finger | null, Finger | null, Finger | null];
@@ -29,7 +30,7 @@ const x = 'x' as const;
  * small -- just enough roots, qualities and shape families (open, barre,
  * shell/jazz, moved-up-the-neck) to exercise scoring and pathfinding.
  */
-export const DATASET: Voicing[] = [
+const CORE_DATASET: Voicing[] = [
   // --- C ---
   v('C', [x, 3, 2, 0, 1, 0], [null, 3, 2, 0, 1, 0], { family: 'open' }),
   v('Cadd9', [x, 3, 2, 0, 3, 3], [null, 3, 2, 0, 3, 4], { family: 'open' }),
@@ -85,6 +86,22 @@ export const DATASET: Voicing[] = [
     family: 'barre', barre: { fret: 2, fromString: 1, toString: 5, finger: 1 },
   }),
 ];
+
+function shapeKey(voicing: Voicing): string {
+  return `${voicing.symbol}:${voicing.frets.join(',')}`;
+}
+
+/**
+ * The hand-verified core shapes (kept for their family labels like "shell"
+ * and "CAGED-E", used in tests) plus a few thousand more imported from
+ * @tombatossals/chords-db (see scripts/import-chords.ts), with any exact
+ * duplicate of a core shape dropped so a chord doesn't list the same shape
+ * twice.
+ */
+export const DATASET: Voicing[] = (() => {
+  const coreKeys = new Set(CORE_DATASET.map(shapeKey));
+  return [...CORE_DATASET, ...IMPORTED_DATASET.filter((v) => !coreKeys.has(shapeKey(v)))];
+})();
 
 export function voicingsFor(symbol: string): Voicing[] {
   const target = parseChordSymbol(symbol);

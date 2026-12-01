@@ -747,4 +747,4 @@
     .sound-btn--off {
       color: #7a7770;
     }
-  `}};Q([R()],$.prototype,`text`,void 0),Q([R()],$.prototype,`zoneIndex`,void 0),Q([R()],$.prototype,`overrides`,void 0),Q([R()],$.prototype,`bpm`,void 0),Q([R()],$.prototype,`bars`,void 0),Q([R()],$.prototype,`colorLean`,void 0),Q([R()],$.prototype,`sound`,void 0),Q([R()],$.prototype,`sel`,void 0),Q([R()],$.prototype,`playing`,void 0),Q([R()],$.prototype,`focusIndex`,void 0),$=Q([Ee(`anchor-app`)],$);
+  `}};Q([R()],$.prototype,`text`,void 0),Q([R()],$.prototype,`zoneIndex`,void 0),Q([R()],$.prototype,`overrides`,void 0),Q([R()],$.prototype,`bpm`,void 0),Q([R()],$.prototype,`bars`,void 0),Q([R()],$.prototype,`colorLean`,void 0),Q([R()],$.prototype,`sound`,void 0),Q([R()],$.prototype,`sel`,void 0),Q([R()],$.prototype,`playing`,void 0),Q([R()],$.prototype,`focusIndex`,void 0),$=Q([Ee(`anchord-app`)],$);

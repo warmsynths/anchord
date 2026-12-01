@@ -76,8 +76,8 @@ interface Timing {
 
 const PERSISTED_KEYS = ['text', 'zoneIndex', 'overrides', 'bpm', 'bars', 'colorLean', 'sound'] as const;
 
-@customElement('anchor-app')
-export class AnchorApp extends LitElement {
+@customElement('anchord-app')
+export class AnchordApp extends LitElement {
   @state() private text = '';
   @state() private zoneIndex = 0;
   @state() private overrides: Record<string, number> = {};
@@ -1155,6 +1155,6 @@ export class AnchorApp extends LitElement {
 
 declare global {
   interface HTMLElementTagNameMap {
-    'anchor-app': AnchorApp;
+    'anchord-app': AnchordApp;
   }
 }

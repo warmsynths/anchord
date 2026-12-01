@@ -8,6 +8,7 @@ import { DATASET } from '../engine/dataset.ts';
 import { RICHNESS_BIAS_RANGE } from '../engine/config.ts';
 import { ZONES } from './zones.ts';
 import { chordBoxGeometry, renderChordBox } from './chordBox.ts';
+import { StrumPlayer } from './strumPlayer.ts';
 
 const TOKEN_SPLIT = /[\s,|>–—-]+/;
 const MAX_CHORDS = 8;
@@ -40,9 +41,10 @@ interface Persisted {
   bpm: number;
   bars: 1 | 2;
   richnessBias: number;
+  sound: boolean;
 }
 
-const DEFAULT_PERSISTED: Persisted = { text: '', zoneIndex: 0, overrides: {}, bpm: 80, bars: 1, richnessBias: 0 };
+const DEFAULT_PERSISTED: Persisted = { text: '', zoneIndex: 0, overrides: {}, bpm: 80, bars: 1, richnessBias: 0, sound: true };
 
 function loadPersisted(): Persisted {
   try {
@@ -66,9 +68,11 @@ interface Timing {
   idx: number;
   prog: number;
   beat: number;
+  /** Beats elapsed since playback started (not wrapped to 0-3), used to detect a new beat to strum. */
+  gb: number;
 }
 
-const PERSISTED_KEYS = ['text', 'zoneIndex', 'overrides', 'bpm', 'bars', 'richnessBias'] as const;
+const PERSISTED_KEYS = ['text', 'zoneIndex', 'overrides', 'bpm', 'bars', 'richnessBias', 'sound'] as const;
 
 @customElement('anchor-app')
 export class AnchorApp extends LitElement {
@@ -78,12 +82,15 @@ export class AnchorApp extends LitElement {
   @state() private bpm = 80;
   @state() private bars: 1 | 2 = 1;
   @state() private richnessBias = 0;
+  @state() private sound = true;
 
   @state() private sel: number | null = null;
   @state() private playing = false;
   @state() private focusIndex = 0;
   private t0 = 0;
   private tickHandle = 0;
+  private lastGlobalBeat = -1;
+  private player = new StrumPlayer();
 
   private onKeyDown = (e: KeyboardEvent) => {
     const origin = e.composedPath()[0] as HTMLElement | undefined;
@@ -115,16 +122,32 @@ export class AnchorApp extends LitElement {
     this.bpm = p.bpm;
     this.bars = p.bars;
     this.richnessBias = p.richnessBias;
+    this.sound = p.sound;
     window.addEventListener('keydown', this.onKeyDown);
-    this.tickHandle = window.setInterval(() => {
-      if (this.playing) this.requestUpdate();
-    }, 25);
+    this.tickHandle = window.setInterval(() => this.onTick(), 25);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('keydown', this.onKeyDown);
     window.clearInterval(this.tickHandle);
+    this.player.dispose();
+  }
+
+  private onTick(): void {
+    if (!this.playing) return;
+    this.requestUpdate();
+
+    const tokens = this.tokens();
+    const n = tokens.length;
+    if (!n) return;
+    const pl = this.timing(n);
+    if (pl.gb === this.lastGlobalBeat) return;
+    this.lastGlobalBeat = pl.gb;
+    if (!this.sound) return;
+
+    const card = this.buildCards(tokens, this.zone.fretWindow)[pl.idx];
+    if (card?.known) this.player.strum(card.voicing!, pl.beat === 0);
   }
 
   protected override updated(changed: PropertyValues<this>): void {
@@ -139,6 +162,7 @@ export class AnchorApp extends LitElement {
       bpm: this.bpm,
       bars: this.bars,
       richnessBias: this.richnessBias,
+      sound: this.sound,
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -210,7 +234,7 @@ export class AnchorApp extends LitElement {
   }
 
   private timing(n: number): Timing {
-    if (!this.playing) return { playing: false, idx: Math.min(this.focusIndex, Math.max(n - 1, 0)), prog: 0, beat: -1 };
+    if (!this.playing) return { playing: false, idx: Math.min(this.focusIndex, Math.max(n - 1, 0)), prog: 0, beat: -1, gb: -1 };
     const beatMs = 60000 / this.bpm;
     const chordMs = beatMs * 4 * this.bars;
     const elapsed = Date.now() - this.t0;
@@ -219,7 +243,15 @@ export class AnchorApp extends LitElement {
       idx: (this.focusIndex + Math.floor(elapsed / chordMs)) % n,
       prog: (elapsed % chordMs) / chordMs,
       beat: Math.floor(elapsed / beatMs) % 4,
+      gb: Math.floor(elapsed / beatMs),
     };
+  }
+
+  /** Re-anchors the playback clock to now, at the given chord index, and arms the next tick to strum immediately. */
+  private resetClock(focusIndex: number): void {
+    this.focusIndex = focusIndex;
+    this.t0 = Date.now();
+    this.lastGlobalBeat = -1;
   }
 
   private togglePlay(n: number): void {
@@ -229,17 +261,18 @@ export class AnchorApp extends LitElement {
       this.playing = false;
       return;
     }
-    this.focusIndex = this.sel ?? Math.min(this.focusIndex, n - 1);
+    this.player.ensureStarted();
+    this.player.resume();
+    const startAt = this.sel ?? Math.min(this.focusIndex, n - 1);
     this.sel = null;
-    this.t0 = Date.now();
+    this.resetClock(startAt);
     this.playing = true;
   }
 
   private move(d: number, n: number): void {
     if (!n) return;
     if (this.playing) {
-      this.focusIndex = (this.timing(n).idx + d + n) % n;
-      this.t0 = Date.now();
+      this.resetClock((this.timing(n).idx + d + n) % n);
       return;
     }
     const cur = this.sel ?? this.focusIndex;
@@ -250,15 +283,13 @@ export class AnchorApp extends LitElement {
   private setBpm(next: number): void {
     const n = this.tokens().length;
     this.bpm = Math.max(40, Math.min(200, next));
-    this.focusIndex = this.timing(n).idx;
-    this.t0 = Date.now();
+    this.resetClock(this.timing(n).idx);
   }
 
   private setBars(next: 1 | 2): void {
     const n = this.tokens().length;
     this.bars = next;
-    this.focusIndex = this.timing(n).idx;
-    this.t0 = Date.now();
+    this.resetClock(this.timing(n).idx);
   }
 
   private pickVoicing(selIdx: number, token: string, candidates: Voicing[], chosen: Voicing): void {
@@ -528,6 +559,9 @@ export class AnchorApp extends LitElement {
             </button>`,
           )}
         </div>
+        <button class="sound-btn ${this.sound ? '' : 'sound-btn--off'}" @click=${() => (this.sound = !this.sound)}>
+          ${this.sound ? 'sound on' : 'sound off'}
+        </button>
       </div>
     `;
   }
@@ -1063,6 +1097,20 @@ export class AnchorApp extends LitElement {
     .bar-btn--active {
       background: #f3f1ec;
       color: #151515;
+    }
+    .sound-btn {
+      border: 1.5px solid #4a4a50;
+      border-radius: 999px;
+      padding: 8px 14px;
+      cursor: pointer;
+      background: transparent;
+      color: #f3f1ec;
+      font-family: 'DM Mono', monospace;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .sound-btn--off {
+      color: #7a7770;
     }
   `;
 }

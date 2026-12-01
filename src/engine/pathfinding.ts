@@ -1,11 +1,14 @@
 import type { FretWindow, PathfindingConstraints, ProgressionPath, ProgressionStep, Voicing } from './types.ts';
 import { voicingsFor } from './dataset.ts';
 import { scoreTransition } from './scoring.ts';
-import { difficulty, frettedNotes, richness } from './voicing.ts';
-import { DEFAULT_CONFIG, RICHNESS_SCALE, type EngineConfig } from './config.ts';
+import { difficulty, frettedNotes } from './voicing.ts';
+import { DEFAULT_CONFIG, type EngineConfig } from './config.ts';
 
 /** How strongly an individual shape's physical difficulty (barre, stretch, finger count) competes with ease-of-movement. Fixed, not user-configurable. */
 export const DIFFICULTY_WEIGHT = 1;
+
+/** A plain triad -- anything else (7ths, maj7, sus, add9, 6, ...) is a "colour" shape for colorLean purposes. */
+const PLAIN_QUALITIES = new Set(['maj', 'min']);
 
 export interface PathfindingOptions {
   constraints?: PathfindingConstraints;
@@ -48,11 +51,18 @@ function candidatesForStep(
 
 /**
  * Per-chord selection bias: a positive number lowers a node's cost (makes it
- * more attractive), combining the user's richness preference with a fixed,
+ * more attractive), combining the user's plain-vs-colour lean with a fixed,
  * non-configurable preference for physically easier shapes.
+ *
+ * At colorLean 2 (default) the lean term is 0 for every shape -- no bias.
+ * Below 2 a plain triad earns a bonus (and a colour shape an equal
+ * penalty); above 2 it's reversed, more strongly the further from 2.
  */
 export function selectionBonus(v: Voicing, config: EngineConfig): number {
-  return config.richnessBias * RICHNESS_SCALE * richness(v) - DIFFICULTY_WEIGHT * difficulty(v);
+  const isPlain = PLAIN_QUALITIES.has(v.chord.quality);
+  const lean = config.colorLean;
+  const colorBonus = (isPlain ? 2 - lean : lean - 2) * 1.5;
+  return colorBonus - DIFFICULTY_WEIGHT * difficulty(v);
 }
 
 interface DpCell {
@@ -65,8 +75,8 @@ interface DpCell {
  * straightforward DP over (position, candidate voicing). Transition
  * smoothness (anchors, slides, fret travel, full-reset avoidance) is the
  * dominant term -- "least movement of finger shapes" is the goal. On top of
- * that, each node gets a small selection bonus: the user's richness
- * preference (config.richnessBias, triads <-> color chords) and a fixed
+ * that, each node gets a small selection bonus: the user's plain-vs-colour
+ * lean (config.colorLean, triads <-> colour chords) and a fixed
  * preference for easier-to-play shapes (fewer fingers, no barre, tighter
  * stretch), so ties and near-ties resolve toward a more natural, more
  * playable choice instead of an arbitrary one.
@@ -127,7 +137,7 @@ function pathKey(path: ProgressionPath): string {
 /**
  * Returns up to `count` distinct smoothest paths for the same progression,
  * ranked by `totalCost` (pure transition smoothness -- least finger
- * movement), independent of the richness/difficulty selection bias.
+ * movement), independent of the colour-lean/difficulty selection bias.
  *
  * This isn't a true k-shortest-distinct-paths search; it's a pragmatic
  * approximation that reuses `findSmoothestPath` to generate a pool of

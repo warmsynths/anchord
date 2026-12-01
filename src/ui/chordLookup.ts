@@ -11,7 +11,7 @@ import { difficulty } from '../engine/voicing.ts';
  * several qualities on top of that -- left uncapped, both the DP (run on
  * every render) and the swap tray (meant for a human to scan) blow up.
  * Capping per quality, not overall, keeps every quality in a chord family
- * represented, so the richness slider still has real choices to make.
+ * represented, so the colour-lean selector still has real choices to make.
  *
  * The cap is tighter when multiple qualities are in play (a bare "C"
  * spanning its whole major family) than when the user named one exact
@@ -40,7 +40,7 @@ function capPerQuality(pool: Voicing[]): Voicing[] {
 
 /**
  * Qualities a bare major/minor token is open to being "upgraded" into, so
- * the richness slider has something to actually choose between for the
+ * the colour-lean selector has something to actually choose between for the
  * common case of typing plain chords (e.g. "C Am F G"). A token that
  * already names a specific quality (e.g. "Cmaj7", "G7") is never upgraded
  * -- it matches that quality exactly, the same as the engine's `voicingsFor`.
@@ -52,7 +52,7 @@ const MIN_FAMILY = new Set(['min', 'm6', 'm7', 'm9', 'mMaj7']);
  * All known voicings for a user-typed token, optionally narrowed to a fret
  * window. A bare root ("C") or bare minor ("Am") -- nothing more specific
  * typed -- is matched against every quality in its chord family, not just
- * "maj"/"min" exactly, so the richness slider can move it toward a plainer
+ * "maj"/"min" exactly, so the colour-lean selector can move it toward a plainer
  * triad or a more colorful extended voicing. Anything more specific than
  * that (e.g. "Cmaj7", "G7", "Dsus2") matches only that exact quality.
  * Returns [] for a token that isn't a parseable chord at all.

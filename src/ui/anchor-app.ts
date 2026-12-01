@@ -5,14 +5,13 @@ import { findSmoothestPath } from '../engine/pathfinding.ts';
 import { candidatesForToken } from './chordLookup.ts';
 import { scoreTransition } from '../engine/scoring.ts';
 import { DATASET } from '../engine/dataset.ts';
-import { RICHNESS_BIAS_RANGE } from '../engine/config.ts';
 import { ZONES } from './zones.ts';
 import { chordBoxGeometry, renderChordBox } from './chordBox.ts';
 import { StrumPlayer } from './strumPlayer.ts';
 
 const TOKEN_SPLIT = /[\s,|>–—-]+/;
 const MAX_CHORDS = 8;
-const STORAGE_KEY = 'anchor-progressions-v2';
+const STORAGE_KEY = 'anchord-progressions-v1';
 
 const EXAMPLES = [
   'C Am F G',
@@ -24,6 +23,9 @@ const EXAMPLES = [
 ];
 
 const norm = (t: string) => (t.length ? t[0]!.toUpperCase() + t.slice(1) : t);
+
+const COLOR_LEAN_DOT_COLORS = ['#151515', 'oklch(0.74 0.15 255)', 'oklch(0.74 0.15 350)', 'oklch(0.74 0.15 80)', 'oklch(0.74 0.15 150)'];
+const COLOR_LEAN_DOT_TITLES = ['Plain triads', 'Mostly triads', 'Balanced', 'Some colour', 'All the colour'];
 
 const KNOWN_LABEL = Array.from(
   new Set(
@@ -40,11 +42,11 @@ interface Persisted {
   overrides: Record<string, number>;
   bpm: number;
   bars: 1 | 2;
-  richnessBias: number;
+  colorLean: number;
   sound: boolean;
 }
 
-const DEFAULT_PERSISTED: Persisted = { text: '', zoneIndex: 0, overrides: {}, bpm: 80, bars: 1, richnessBias: 0, sound: true };
+const DEFAULT_PERSISTED: Persisted = { text: '', zoneIndex: 0, overrides: {}, bpm: 80, bars: 1, colorLean: 2, sound: true };
 
 function loadPersisted(): Persisted {
   try {
@@ -72,7 +74,7 @@ interface Timing {
   gb: number;
 }
 
-const PERSISTED_KEYS = ['text', 'zoneIndex', 'overrides', 'bpm', 'bars', 'richnessBias', 'sound'] as const;
+const PERSISTED_KEYS = ['text', 'zoneIndex', 'overrides', 'bpm', 'bars', 'colorLean', 'sound'] as const;
 
 @customElement('anchor-app')
 export class AnchorApp extends LitElement {
@@ -81,7 +83,7 @@ export class AnchorApp extends LitElement {
   @state() private overrides: Record<string, number> = {};
   @state() private bpm = 80;
   @state() private bars: 1 | 2 = 1;
-  @state() private richnessBias = 0;
+  @state() private colorLean = 2;
   @state() private sound = true;
 
   @state() private sel: number | null = null;
@@ -121,7 +123,7 @@ export class AnchorApp extends LitElement {
     this.overrides = p.overrides;
     this.bpm = p.bpm;
     this.bars = p.bars;
-    this.richnessBias = p.richnessBias;
+    this.colorLean = p.colorLean;
     this.sound = p.sound;
     window.addEventListener('keydown', this.onKeyDown);
     this.tickHandle = window.setInterval(() => this.onTick(), 25);
@@ -161,7 +163,7 @@ export class AnchorApp extends LitElement {
       overrides: this.overrides,
       bpm: this.bpm,
       bars: this.bars,
-      richnessBias: this.richnessBias,
+      colorLean: this.colorLean,
       sound: this.sound,
     };
     try {
@@ -205,7 +207,7 @@ export class AnchorApp extends LitElement {
     try {
       return findSmoothestPath(symbols, {
         constraints: { locked },
-        config: { richnessBias: this.richnessBias },
+        config: { colorLean: this.colorLean },
         candidateSource: (token) => candidatesForToken(token, fretWindow),
       });
     } catch {
@@ -292,6 +294,11 @@ export class AnchorApp extends LitElement {
     this.resetClock(this.timing(n).idx);
   }
 
+  private setColorLean(value: number): void {
+    this.colorLean = value;
+    this.overrides = {}; // a different lean can make a hand-picked fingering no longer make sense
+  }
+
   private pickVoicing(selIdx: number, token: string, candidates: Voicing[], chosen: Voicing): void {
     const j = candidates.indexOf(chosen);
     if (j < 0) return;
@@ -347,38 +354,39 @@ export class AnchorApp extends LitElement {
     return html`
       <div class="app">
         <header class="header">
-          <div class="logo">anchor</div>
-          <div class="zones">
-            ${ZONES.map(
-              (z, j) => html`
-                <button
-                  class="zone-btn ${j === this.zoneIndex ? 'zone-btn--active' : ''}"
-                  title=${z.tip}
-                  @click=${() => (this.zoneIndex = j)}
-                >
-                  <span>${z.label}</span>
-                  <span class="zone-btn__range">${z.range}</span>
-                </button>
-              `,
-            )}
+          <div class="logo">anchord</div>
+          <div class="header-controls">
+            <div class="color-lean" title="How often to reach for 7ths, sus and add9 shapes">
+              <span class="color-lean__label">Plain</span>
+              ${COLOR_LEAN_DOT_COLORS.map((onColor, i) => {
+                const selected = i === this.colorLean;
+                const color = i <= this.colorLean ? onColor : '#d6d2c9';
+                return html`
+                  <button class="color-lean__dot-btn" title=${COLOR_LEAN_DOT_TITLES[i]} @click=${() => this.setColorLean(i)}>
+                    <span class="color-lean__dot ${selected ? 'color-lean__dot--selected' : ''}" style="background:${color}"></span>
+                  </button>
+                `;
+              })}
+              <span class="color-lean__label">Colour</span>
+            </div>
+            <div class="zones">
+              ${ZONES.map(
+                (z, j) => html`
+                  <button
+                    class="zone-btn ${j === this.zoneIndex ? 'zone-btn--active' : ''}"
+                    title=${z.tip}
+                    @click=${() => (this.zoneIndex = j)}
+                  >
+                    <span>${z.label}</span>
+                    <span class="zone-btn__range">${z.range}</span>
+                  </button>
+                `,
+              )}
+            </div>
           </div>
         </header>
 
         <main class="main">
-          <div class="richness-row">
-            <span class="richness-end">Triads</span>
-            <input
-              class="richness-slider"
-              type="range"
-              min=${RICHNESS_BIAS_RANGE.min}
-              max=${RICHNESS_BIAS_RANGE.max}
-              step=${RICHNESS_BIAS_RANGE.step}
-              .value=${String(this.richnessBias)}
-              @input=${(e: Event) => (this.richnessBias = Number((e.target as HTMLInputElement).value))}
-            />
-            <span class="richness-end">Color chords</span>
-          </div>
-
           <div class="input-section">
             <div class="input-bar">
               <input
@@ -638,6 +646,52 @@ export class AnchorApp extends LitElement {
       font-size: 11px;
     }
 
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .color-lean {
+      box-sizing: border-box;
+      height: 52px;
+      border-radius: 999px;
+      border: 1.5px solid #e6e3dc;
+      padding: 0 18px 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .color-lean__label {
+      font-family: 'DM Mono', monospace;
+      font-size: 11px;
+      color: #7a7770;
+      white-space: nowrap;
+    }
+    .color-lean__dot-btn {
+      width: 22px;
+      height: 36px;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .color-lean__dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      transition: width 0.2s ease, height 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .color-lean__dot--selected {
+      width: 12px;
+      height: 12px;
+      box-shadow: 0 0 0 3px #f3f1ec, 0 0 0 4.5px #151515;
+    }
+
     .main {
       max-width: 1440px;
       width: 100%;
@@ -648,22 +702,6 @@ export class AnchorApp extends LitElement {
       flex-direction: column;
       gap: 20px;
       flex: 1;
-    }
-
-    .richness-row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      font-size: 11px;
-      color: #7a7770;
-    }
-    .richness-end {
-      white-space: nowrap;
-    }
-    .richness-slider {
-      flex: 1;
-      max-width: 320px;
-      accent-color: #151515;
     }
 
     .input-section {

@@ -22,7 +22,7 @@ export const WEIGHTS = {
 /**
  * Cost of moving from `a` to `b`. Lower is smoother/more comfortable;
  * the result can be negative when a transition is mostly anchors/slides
- * with little travel. Voicing "richness" (plain triad vs. a colorful
+ * with little travel. Plain-vs-colour lean (a plain triad vs. a colorful
  * extended chord) is intentionally not part of this -- that's a per-chord
  * preference applied during voicing selection, not a property of a
  * transition between two shapes.

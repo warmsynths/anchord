@@ -3,7 +3,6 @@ import { findSmoothestPath, findTopPaths, selectionBonus } from './pathfinding.t
 import { voicingsFor } from './dataset.ts';
 import { scoreTransition } from './scoring.ts';
 import { DEFAULT_CONFIG, type EngineConfig } from './config.ts';
-import { richness } from './voicing.ts';
 import type { Voicing } from './types.ts';
 
 const PROGRESSION = ['Cmaj7', 'Am7', 'Dm7', 'G7'];
@@ -54,17 +53,22 @@ describe('findSmoothestPath', () => {
     expect(combinedObjective(best.steps.map((s) => s.voicing))).toBeCloseTo(bruteForceMinimum(PROGRESSION));
   });
 
-  it('finds the true minimum of its objective with a non-default richnessBias, verified by brute force', () => {
-    const config = { richnessBias: 1 };
+  it('finds the true minimum of its objective with a non-default colorLean, verified by brute force', () => {
+    const config = { colorLean: 4 };
     const best = findSmoothestPath(PROGRESSION, { config });
     const fullConfig = { ...DEFAULT_CONFIG, ...config };
     expect(combinedObjective(best.steps.map((s) => s.voicing), fullConfig)).toBeCloseTo(bruteForceMinimum(PROGRESSION, fullConfig));
   });
 
-  it('richnessBias toward +1 never picks a lower-richness voicing than richnessBias toward -1, for the same chord', () => {
-    const triads = findSmoothestPath(['Cmaj7'], { config: { richnessBias: -1 } });
-    const colorful = findSmoothestPath(['Cmaj7'], { config: { richnessBias: 1 } });
-    expect(richness(colorful.steps[0]!.voicing)).toBeGreaterThanOrEqual(richness(triads.steps[0]!.voicing));
+  it('colorLean 0 picks a plain triad and colorLean 4 picks a colour shape, for the same chord', () => {
+    const mixed = [...voicingsFor('C'), ...voicingsFor('Cadd9')];
+    const source = () => mixed;
+
+    const towardPlain = findSmoothestPath(['C'], { config: { colorLean: 0 }, candidateSource: source });
+    const towardColour = findSmoothestPath(['C'], { config: { colorLean: 4 }, candidateSource: source });
+
+    expect(towardPlain.steps[0]!.voicing.chord.quality).toBe('maj');
+    expect(towardColour.steps[0]!.voicing.chord.quality).toBe('add9');
   });
 
   it('honors a locked voicing at a given index', () => {

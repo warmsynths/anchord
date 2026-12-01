@@ -85,26 +85,6 @@ export function usedFingers(v: Voicing): Set<1 | 2 | 3 | 4 | 'T'> {
   return set;
 }
 
-const COLORFUL_QUALITIES = new Set([
-  '6', 'm6', '6/9', 'm6/9', '9', 'maj9', 'm9', 'mMaj9', '11', '13', 'maj11', 'maj13', 'm11', 'm13', 'mMaj11',
-  'add9', 'mAdd9', 'sus2', 'sus4', '7sus4', 'mMaj7',
-]);
-
-/**
- * A rough "how colorful is this voicing" score, used to break ties toward
- * richer extended/color chords (maj7, 9, add9, sus, 6/9, ...) over plain
- * triads when nothing about ease of movement already decides it. Not a
- * music-theory judgment of quality -- just a bias knob.
- */
-export function richness(v: Voicing): number {
-  const { quality, alterations } = v.chord;
-  let score = 0;
-  if (quality === 'maj7' || quality === 'm7' || quality === '7' || quality === 'dim7' || quality === 'm7b5') score += 1;
-  if (COLORFUL_QUALITIES.has(quality)) score += 2;
-  score += alterations.length;
-  return score;
-}
-
 export function fingerAt(v: Voicing, string: StringIndex): Finger | null {
   return v.fingers[string];
 }
@@ -113,7 +93,7 @@ export function fingerAt(v: Voicing, string: StringIndex): Finger | null {
  * How hard this one shape is to physically play, independent of whatever
  * came before or after it: barre chords are harder than open ones, a wide
  * stretch is harder than a tight one, more fingers in use is harder than
- * fewer. This is deliberately not about the chord's sound (see `richness`)
+ * fewer. This is deliberately not about the chord's sound (that's just its quality)
  * -- a plain open barre chord can easily out-score a compact color chord
  * here. Not user-configurable; it's a fixed, modest nudge, same for everyone.
  */

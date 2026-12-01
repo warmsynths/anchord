@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseChordSymbol } from './chordSymbol.ts';
 import type { Voicing } from './types.ts';
-import { assertValidVoicing, centerOfGravity, frettedNotes, richness, usedFingers } from './voicing.ts';
+import { assertValidVoicing, centerOfGravity, frettedNotes, usedFingers } from './voicing.ts';
 
 function makeVoicing(overrides: Partial<Voicing>): Voicing {
   return {
@@ -87,13 +87,5 @@ describe('frettedNotes / centerOfGravity / usedFingers', () => {
       barre: { fret: 1, fromString: 0, toString: 5, finger: 1 },
     });
     expect(usedFingers(v)).toEqual(new Set([1, 3, 4, 2]));
-  });
-});
-
-describe('richness', () => {
-  it('scores a plain triad lower than a colorful extended voicing', () => {
-    const plainC = makeVoicing({});
-    const cadd9 = makeVoicing({ symbol: 'Cadd9', chord: parseChordSymbol('Cadd9') });
-    expect(richness(cadd9)).toBeGreaterThan(richness(plainC));
   });
 });

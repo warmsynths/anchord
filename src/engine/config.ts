@@ -6,16 +6,13 @@
  */
 export interface EngineConfig {
   /**
-   * -1 = push toward plain triads, 0 = neutral, 1 = push toward colorful
-   * extended voicings (maj7, 9, add9, sus, 6/9, ...). A UI slider's native
-   * range.
+   * 0 = push toward plain triads, 2 = neutral/default, 4 = push toward
+   * colorful extended voicings (7, maj7, sus, add9, 6, ...), more strongly
+   * the further from 2. A 5-step dot selector's native range.
    */
-  richnessBias: number;
+  colorLean: number;
 }
 
-export const DEFAULT_CONFIG: EngineConfig = { richnessBias: 0 };
+export const DEFAULT_CONFIG: EngineConfig = { colorLean: 2 };
 
-export const RICHNESS_BIAS_RANGE = { min: -1, max: 1, step: 0.1 } as const;
-
-/** Internal scale applied to `richnessBias` so +-1 is meaningful next to transition costs (anchor=3, reset=6). */
-export const RICHNESS_SCALE = 3;
+export const COLOR_LEAN_RANGE = { min: 0, max: 4, step: 1 } as const;

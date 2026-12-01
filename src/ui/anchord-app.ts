@@ -8,19 +8,11 @@ import { DATASET } from '../engine/dataset.ts';
 import { ZONES } from './zones.ts';
 import { chordBoxGeometry, renderChordBox } from './chordBox.ts';
 import { StrumPlayer } from './strumPlayer.ts';
+import { detectPattern, EXAMPLE_PROGRESSIONS } from './progressions.ts';
 
 const TOKEN_SPLIT = /[\s,|>–—-]+/;
 const MAX_CHORDS = 8;
 const STORAGE_KEY = 'anchord-progressions-v1';
-
-const EXAMPLES = [
-  'C Am F G',
-  'G D Em C',
-  'Am F C G',
-  'D A Bm G',
-  'Em C G D',
-  'C G Am F C F G C',
-];
 
 const norm = (t: string) => (t.length ? t[0]!.toUpperCase() + t.slice(1) : t);
 
@@ -327,6 +319,8 @@ export class AnchordApp extends LitElement {
     let warn = '';
     if (unknownTokens.length) warn = `Not in the library: ${unknownTokens.join(', ')}`;
     else if (this.overflow()) warn = 'Only the first 8 chords are used';
+    const detected = warn ? null : detectPattern(tokens);
+    const hint = warn || (detected ? `That's a ${detected.label}` : '');
 
     const curIdx = pl.playing ? pl.idx : this.sel ?? Math.min(this.focusIndex, Math.max(n - 1, 0));
     const curCard = n ? cards[curIdx] : undefined;
@@ -419,7 +413,7 @@ export class AnchordApp extends LitElement {
             </div>
             <div class="input-hint-row">
               <span>Spaces or dashes between chords · up to 8</span>
-              <span class="input-warn ${warn ? 'input-warn--active' : ''}">${warn}</span>
+              <span class="input-warn ${warn ? 'input-warn--active' : ''}">${hint}</span>
             </div>
           </div>
 
@@ -442,16 +436,17 @@ export class AnchordApp extends LitElement {
         <div class="examples">
           <span class="examples-label">Try one</span>
           <div class="example-list">
-            ${EXAMPLES.map(
+            ${EXAMPLE_PROGRESSIONS.map(
               (ex) => html`<button
                 class="example-btn"
+                title=${ex.label}
                 @click=${() => {
-                  this.text = ex;
+                  this.text = ex.tokens;
                   this.sel = null;
                   this.focusIndex = 0;
                 }}
               >
-                ${ex}
+                ${ex.tokens}
               </button>`,
             )}
           </div>

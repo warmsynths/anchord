@@ -84,10 +84,10 @@
           <div class="example-list">
             ${Sr.map(e=>w`<button
                 class="example-btn"
-                title=${e.label}
                 @click=${()=>{this.text=e.tokens,this.sel=null,this.focusIndex=0}}
               >
-                ${e.tokens}
+                <span class="example-btn__label">${e.label}</span>
+                <span class="example-btn__chords">${e.tokens}</span>
               </button>`)}
           </div>
         </div>
@@ -396,19 +396,35 @@
       flex-wrap: wrap;
     }
     .example-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
       border: 2px solid #151515;
       background: transparent;
-      border-radius: 999px;
-      padding: 10px 18px;
+      border-radius: 16px;
+      padding: 8px 18px 10px;
       cursor: pointer;
-      font-family: 'Big Shoulders Display', sans-serif;
-      font-weight: 700;
-      font-size: 20px;
       color: #151515;
+      text-align: left;
     }
     .example-btn:hover {
       background: #151515;
       color: #f3f1ec;
+    }
+    .example-btn__label {
+      font-family: 'DM Mono', monospace;
+      font-size: 11px;
+      color: #7a7770;
+    }
+    .example-btn:hover .example-btn__label {
+      color: #9a978f;
+    }
+    .example-btn__chords {
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 700;
+      font-size: 20px;
+      line-height: 1.1;
     }
     .empty-known {
       font-size: 12px;

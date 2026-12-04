@@ -8,16 +8,19 @@ import { DATASET } from '../engine/dataset.ts';
 import { ZONES } from './zones.ts';
 import { chordBoxGeometry, renderChordBox } from './chordBox.ts';
 import { StrumPlayer } from './strumPlayer.ts';
-import { detectPattern, EXAMPLE_PROGRESSIONS } from './progressions.ts';
+import { detectPattern, EXAMPLE_PROGRESSIONS, FAMILY_META, FAMILY_ORDER, LIBRARY_KEYS, listPatterns, type ProgressionEntry } from './progressions.ts';
 
 const TOKEN_SPLIT = /[\s,|>–—-]+/;
 const MAX_CHORDS = 8;
 const STORAGE_KEY = 'anchord-progressions-v1';
+const LIBRARY_STORAGE_KEY = 'anchord-library-v1';
+const NARROW_BREAKPOINT = 640;
 
 const norm = (t: string) => (t.length ? t[0]!.toUpperCase() + t.slice(1) : t);
 
 const COLOR_LEAN_DOT_COLORS = ['#151515', 'oklch(0.74 0.15 255)', 'oklch(0.74 0.15 350)', 'oklch(0.74 0.15 80)', 'oklch(0.74 0.15 150)'];
 const COLOR_LEAN_DOT_TITLES = ['Plain triads', 'Mostly triads', 'Balanced', 'Some colour', 'All the colour'];
+const SHORT_ZONE_LABELS = ['Open', 'Mid', 'Upper'];
 
 const KNOWN_LABEL = Array.from(
   new Set(
@@ -27,6 +30,15 @@ const KNOWN_LABEL = Array.from(
   ),
 ).join(' · ');
 
+function familyMeta(id: string): { label: string; description: string; dot: string } {
+  return (FAMILY_META as Record<string, { label: string; description: string; dot: string }>)[id] ?? { label: id, description: '', dot: '#999' };
+}
+
+type Route = 'play' | 'library';
+
+function routeFromHash(hash: string): Route {
+  return hash.replace(/^#\/?/, '') === 'library' ? 'library' : 'play';
+}
 
 interface Persisted {
   text: string;
@@ -50,6 +62,23 @@ function loadPersisted(): Persisted {
   }
 }
 
+interface LibraryPersisted {
+  libraryKeyIndex: number;
+  libraryFamily: string;
+}
+
+const DEFAULT_LIBRARY_PERSISTED: LibraryPersisted = { libraryKeyIndex: 0, libraryFamily: 'all' };
+
+function loadLibraryPersisted(): LibraryPersisted {
+  try {
+    const raw = localStorage.getItem(LIBRARY_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_LIBRARY_PERSISTED };
+    return { ...DEFAULT_LIBRARY_PERSISTED, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_LIBRARY_PERSISTED };
+  }
+}
+
 interface CardInfo {
   token: string;
   known: boolean;
@@ -66,7 +95,14 @@ interface Timing {
   gb: number;
 }
 
-const PERSISTED_KEYS = ['text', 'zoneIndex', 'overrides', 'bpm', 'bars', 'colorLean', 'sound'] as const;
+interface LoadedProgression {
+  label: string;
+  chords: string[];
+  key: string;
+}
+
+const PLAY_PERSISTED_KEYS = ['text', 'zoneIndex', 'overrides', 'bpm', 'bars', 'colorLean', 'sound'] as const;
+const LIBRARY_PERSISTED_KEYS = ['libraryKeyIndex', 'libraryFamily'] as const;
 
 @customElement('anchord-app')
 export class AnchordApp extends LitElement {
@@ -81,10 +117,25 @@ export class AnchordApp extends LitElement {
   @state() private sel: number | null = null;
   @state() private playing = false;
   @state() private focusIndex = 0;
+  @state() private more = false;
+
+  @state() private route: Route = 'play';
+  @state() private width = typeof window !== 'undefined' ? window.innerWidth : 1200;
+
+  @state() private libraryKeyIndex = 0;
+  @state() private libraryFamily = 'all';
+  @state() private libraryQuery = '';
+  @state() private libraryLoaded: LoadedProgression | null = null;
+
   private t0 = 0;
   private tickHandle = 0;
   private lastGlobalBeat = -1;
+  private lastFollowedIdx = -1;
   private player = new StrumPlayer();
+
+  private get narrow(): boolean {
+    return this.width < NARROW_BREAKPOINT;
+  }
 
   private onKeyDown = (e: KeyboardEvent) => {
     const origin = e.composedPath()[0] as HTMLElement | undefined;
@@ -107,6 +158,15 @@ export class AnchordApp extends LitElement {
     }
   };
 
+  private onResize = () => {
+    this.width = window.innerWidth;
+  };
+
+  private onHashChange = () => {
+    this.route = routeFromHash(location.hash);
+    if (this.route === 'play') this.libraryLoaded = null;
+  };
+
   override connectedCallback(): void {
     super.connectedCallback();
     const p = loadPersisted();
@@ -117,13 +177,21 @@ export class AnchordApp extends LitElement {
     this.bars = p.bars;
     this.colorLean = p.colorLean;
     this.sound = p.sound;
+    const lp = loadLibraryPersisted();
+    this.libraryKeyIndex = lp.libraryKeyIndex;
+    this.libraryFamily = lp.libraryFamily;
+    this.route = routeFromHash(location.hash);
     window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('hashchange', this.onHashChange);
     this.tickHandle = window.setInterval(() => this.onTick(), 25);
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('hashchange', this.onHashChange);
     window.clearInterval(this.tickHandle);
     this.player.dispose();
   }
@@ -136,6 +204,10 @@ export class AnchordApp extends LitElement {
     const n = tokens.length;
     if (!n) return;
     const pl = this.timing(n);
+    if (pl.idx !== this.lastFollowedIdx) {
+      this.lastFollowedIdx = pl.idx;
+      this.follow(pl.idx);
+    }
     if (pl.gb === this.lastGlobalBeat) return;
     this.lastGlobalBeat = pl.gb;
     if (!this.sound) return;
@@ -145,7 +217,16 @@ export class AnchordApp extends LitElement {
   }
 
   protected override updated(changed: PropertyValues<this>): void {
-    if ((PERSISTED_KEYS as readonly string[]).some((k) => changed.has(k as never))) this.persist();
+    if ((PLAY_PERSISTED_KEYS as readonly string[]).some((k) => changed.has(k as never))) this.persist();
+    if ((LIBRARY_PERSISTED_KEYS as readonly string[]).some((k) => changed.has(k as never))) this.persistLibrary();
+    if (!this.playing && (changed.has('sel' as never) || changed.has('focusIndex' as never))) {
+      const n = this.tokens().length;
+      if (n) {
+        const idx = this.sel ?? Math.min(this.focusIndex, n - 1);
+        this.lastFollowedIdx = idx;
+        this.follow(idx);
+      }
+    }
   }
 
   private persist(): void {
@@ -163,6 +244,26 @@ export class AnchordApp extends LitElement {
     } catch {
       /* storage can be unavailable (private mode, quota); losing persistence is fine */
     }
+  }
+
+  private persistLibrary(): void {
+    const data: LibraryPersisted = { libraryKeyIndex: this.libraryKeyIndex, libraryFamily: this.libraryFamily };
+    try {
+      localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      /* storage can be unavailable; losing persistence is fine */
+    }
+  }
+
+  /** Scrolls the given card into view, above the bottom playback bar, if it isn't already visible there. */
+  private follow(i: number): void {
+    const el = this.renderRoot.querySelector(`[data-card="${i}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const bottomBarHeight = this.narrow ? (this.more ? 150 : 96) : 110;
+    const vh = window.innerHeight - bottomBarHeight;
+    if (r.top >= 12 && r.bottom <= vh) return;
+    window.scrollTo({ top: Math.max(0, window.scrollY + r.top - Math.max(12, (vh - r.height) / 2)), behavior: 'smooth' });
   }
 
   private get zone() {
@@ -308,7 +409,47 @@ export class AnchordApp extends LitElement {
     this.focusIndex = i;
   }
 
+  private loadIntoPlay(entry: { label: string }, chords: string[], key: string): void {
+    this.text = chords.join(' ');
+    this.overrides = {};
+    this.sel = null;
+    this.focusIndex = 0;
+    this.playing = false;
+    this.libraryLoaded = { label: entry.label, chords, key };
+  }
+
+  private matchesLibraryQuery(entry: ProgressionEntry, chords: string[], rawQuery: string): boolean {
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) return true;
+    const normalize = (s: string) => s.toLowerCase().replace(/[–-]/g, ' ').replace(/\s+/g, ' ').trim();
+    const haystack = [entry.label, entry.aka ?? '', entry.family, entry.formula, chords.join(' ')].join(' ');
+    return haystack.toLowerCase().includes(q) || normalize(haystack).includes(normalize(q));
+  }
+
   override render() {
+    return html`
+      <div class="app">
+        ${this.renderHeader()}
+        ${this.route === 'library' ? this.renderLibraryPage() : this.renderPlayPage()}
+      </div>
+    `;
+  }
+
+  private renderHeader() {
+    return html`
+      <header class="header">
+        <a href="#/" class="logo">anchord</a>
+        <nav class="nav">
+          ${this.route === 'play'
+            ? html`<span class="nav-link nav-link--active" aria-current="page">Play</span><a class="nav-link" href="#/library">Library</a>`
+            : html`<a class="nav-link" href="#/">Play</a><span class="nav-link nav-link--active" aria-current="page">Library</span>`}
+        </nav>
+      </header>
+    `;
+  }
+
+  private renderPlayPage() {
+    const narrow = this.narrow;
     const tokens = this.tokens();
     const n = tokens.length;
     const fretWindow = this.zone.fretWindow;
@@ -345,46 +486,23 @@ export class AnchordApp extends LitElement {
       swap = { token, options };
     }
 
-    return html`
-      <div class="app">
-        <header class="header">
-          <div class="logo">anchord</div>
-          <div class="header-controls">
-            <div class="color-lean" title="How often to reach for 7ths, sus and add9 shapes">
-              <span class="color-lean__label">Plain</span>
-              ${COLOR_LEAN_DOT_COLORS.map((onColor, i) => {
-                const selected = i === this.colorLean;
-                const color = i <= this.colorLean ? onColor : '#d6d2c9';
-                return html`
-                  <button class="color-lean__dot-btn" title=${COLOR_LEAN_DOT_TITLES[i]} @click=${() => this.setColorLean(i)}>
-                    <span class="color-lean__dot ${selected ? 'color-lean__dot--selected' : ''}" style="background:${color}"></span>
-                  </button>
-                `;
-              })}
-              <span class="color-lean__label">Colour</span>
-            </div>
-            <div class="zones">
-              ${ZONES.map(
-                (z, j) => html`
-                  <button
-                    class="zone-btn ${j === this.zoneIndex ? 'zone-btn--active' : ''}"
-                    title=${z.tip}
-                    @click=${() => (this.zoneIndex = j)}
-                  >
-                    <span>${z.label}</span>
-                    <span class="zone-btn__range">${z.range}</span>
-                  </button>
-                `,
-              )}
-            </div>
-          </div>
-        </header>
+    const inH = narrow ? 56 : 88;
+    const inFs = narrow ? 26 : 40;
+    const inR = narrow ? 16 : 20;
+    const inPl = narrow ? 18 : 28;
+    const stripGap = narrow ? 8 : 24;
+    const stripPr = narrow ? 12 : 28;
+    const zPadX = narrow ? 9 : 12;
+    const dotW = narrow ? 18 : 22;
 
-        <main class="main">
-          <div class="input-section">
-            <div class="input-bar">
+    return html`
+      <main class="main" style="padding:${narrow ? `14px 16px ${(this.more ? 170 : 110) + 'px'}` : '36px clamp(20px,4vw,64px) 160px'};gap:${narrow ? 16 : 28}px">
+        <div class="input-section">
+          <div class="input-card" style="border-radius:${inR}px">
+            <div class="input-row" style="padding:0 10px 0 ${inPl}px;height:${inH}px">
               <input
                 class="input"
+                style="font-size:${inFs}px"
                 .value=${this.text}
                 @input=${(e: Event) => {
                   this.text = (e.target as HTMLInputElement).value;
@@ -395,11 +513,11 @@ export class AnchordApp extends LitElement {
                 spellcheck="false"
                 autocomplete="off"
               />
-              <span class="input-count">${n ? `${n} / ${MAX_CHORDS}` : ''}</span>
+              ${!narrow ? html`<span class="input-count">${n ? `${n} / ${MAX_CHORDS}` : ''}</span>` : ''}
               ${this.text
                 ? html`<button
                     class="input-clear"
-                    title="Clear"
+                    aria-label="Clear"
                     @click=${() => {
                       this.text = '';
                       this.sel = null;
@@ -411,17 +529,59 @@ export class AnchordApp extends LitElement {
                   </button>`
                 : ''}
             </div>
-            <div class="input-hint-row">
-              <span>Spaces or dashes between chords · up to 8</span>
-              <span class="input-warn ${warn ? 'input-warn--active' : ''}">${hint}</span>
+            <div class="input-controls-row" style="gap:0 ${stripGap}px;padding:4px ${stripPr}px 8px calc(${inPl}px - ${zPadX}px)">
+              <div class="zones" role="radiogroup" aria-label="Neck position">
+                ${ZONES.map(
+                  (z, j) => html`
+                    <button
+                      class="zone-btn ${j === this.zoneIndex ? 'zone-btn--active' : ''}"
+                      style="padding:14px ${zPadX}px 0"
+                      role="radio"
+                      aria-checked=${j === this.zoneIndex}
+                      title=${z.tip}
+                      @click=${() => (this.zoneIndex = j)}
+                    >
+                      <span>${narrow ? SHORT_ZONE_LABELS[j] : z.label}</span>
+                      ${!narrow ? html`<span class="zone-btn__range">${z.range}</span>` : ''}
+                    </button>
+                  `,
+                )}
+              </div>
+              <div class="color-lean" title="How often to reach for 7ths, sus and add9 shapes">
+                ${!narrow ? html`<span class="color-lean__label">Plain</span>` : ''}
+                <div role="radiogroup" aria-label="Plain or colour chords" style="display:flex;align-items:center">
+                  ${COLOR_LEAN_DOT_COLORS.map((onColor, i) => {
+                    const selected = i === this.colorLean;
+                    const color = i <= this.colorLean ? onColor : '#d6d2c9';
+                    return html`
+                      <button
+                        class="color-lean__dot-btn"
+                        style="width:${dotW}px"
+                        role="radio"
+                        aria-checked=${selected}
+                        title=${COLOR_LEAN_DOT_TITLES[i]}
+                        aria-label=${COLOR_LEAN_DOT_TITLES[i]}
+                        @click=${() => this.setColorLean(i)}
+                      >
+                        <span class="color-lean__dot ${selected ? 'color-lean__dot--selected' : ''}" style="background:${color}"></span>
+                      </button>
+                    `;
+                  })}
+                </div>
+                <span class="color-lean__label">${narrow ? 'colour' : 'Colour'}</span>
+              </div>
             </div>
           </div>
+          <div class="input-hint-row">
+            ${n === 0 ? html`<span>Spaces or dashes between chords · up to 8</span>` : html`<span></span>`}
+            <span class="input-warn ${warn ? 'input-warn--active' : ''}">${hint}</span>
+          </div>
+        </div>
 
-          ${n === 0 ? this.renderEmpty() : this.renderChords(cards, pl, swap)}
-        </main>
+        ${n === 0 ? this.renderEmpty() : this.renderChords(cards, pl, swap, narrow)}
+      </main>
 
-        ${n > 0 ? this.renderPlaybar(nowName, nextLabel, pl, n) : ''}
-      </div>
+      ${n > 0 ? (narrow ? this.renderDockBar(nowName, nextLabel, pl, n) : this.renderPlaybar(nowName, nextLabel, pl, n)) : ''}
     `;
   }
 
@@ -451,14 +611,28 @@ export class AnchordApp extends LitElement {
             )}
           </div>
         </div>
+        <a class="browse-library" href="#/library">Browse all 38 progressions in any key →</a>
         <div class="empty-known">Knows ${KNOWN_LABEL}, plus assorted 7th, maj7, sus and color-chord shapes.</div>
       </div>
     `;
   }
 
-  private renderChords(cards: CardInfo[], pl: Timing, swap: { token: string; options: { voicing: Voicing; stays: number; isCurrent: boolean; isAuto: boolean }[] } | null) {
+  private renderChords(
+    cards: CardInfo[],
+    pl: Timing,
+    swap: { token: string; options: { voicing: Voicing; stays: number; isCurrent: boolean; isAuto: boolean }[] } | null,
+    narrow: boolean,
+  ) {
+    const bs = narrow ? Math.min(0.6, Math.max(0.45, ((this.width - 40) / 2 - 70) / 170)) : 1;
+    const gridCols = narrow ? 'repeat(2,minmax(0,1fr))' : 'repeat(auto-fill,minmax(240px,1fr))';
+    const gridGap = narrow ? 8 : 20;
+    const cardPad = narrow ? '10px 8px 12px 18px' : '18px 22px 24px';
+    const nameFs = narrow ? 34 : 64;
+    const uw = Math.round(172 * bs);
+    const uh = Math.round(250 * bs);
+
     return html`
-      <div class="grid">
+      <div class="grid" style="grid-template-columns:${gridCols};gap:${gridGap}px">
         ${cards.map((card, i) => {
           const isCurrent = pl.playing ? i === pl.idx : this.sel === i;
           const prog = pl.playing && isCurrent ? pl.prog * 100 : 0;
@@ -473,17 +647,20 @@ export class AnchordApp extends LitElement {
           return html`
             <button
               class="card ${isCurrent ? 'card--current' : ''}"
-              style="opacity:${op}"
+              data-card=${i}
+              style="opacity:${op};padding:${cardPad}"
               @click=${() => this.onCardClick(i, card.known)}
             >
               <div class="card-row">
                 <span>${String(i + 1).padStart(2, '0')}</span>
                 <span>${meta}</span>
               </div>
-              <div class="card-name ${card.known ? '' : 'card-name--muted'}">${card.known ? card.voicing!.symbol : card.token}</div>
+              <div class="card-name ${card.known ? '' : 'card-name--muted'}" style="font-size:${nameFs}px">
+                ${card.known ? card.voicing!.symbol : card.token}
+              </div>
               ${card.known
-                ? renderChordBox(chordBoxGeometry(card.voicing!, 1))
-                : html`<div class="card-unknown">Not in the library yet</div>`}
+                ? renderChordBox(chordBoxGeometry(card.voicing!, bs))
+                : html`<div class="card-unknown" style="width:${uw}px;height:${uh}px">Not in the library yet</div>`}
               <div class="card-progress" style="width:${prog}%"></div>
             </button>
           `;
@@ -498,7 +675,7 @@ export class AnchordApp extends LitElement {
         <span class="legend-item"><span class="legend-dot" style="background:oklch(0.74 0.15 80)"></span>3 ring</span>
         <span class="legend-item"><span class="legend-dot" style="background:oklch(0.74 0.15 150)"></span>4 pinky</span>
         <span>○ open · × don't play</span>
-        <span class="legend-shortcuts">space play · ← → move · esc close</span>
+        ${!narrow ? html`<span class="legend-shortcuts">space play · ← → move · esc close</span>` : ''}
       </div>
     `;
   }
@@ -569,6 +746,192 @@ export class AnchordApp extends LitElement {
     `;
   }
 
+  private renderDockBar(nowName: string, nextLabel: string, pl: Timing, n: number) {
+    return html`
+      <div class="dock">
+        <div class="dock-inner">
+          <div class="dock-row">
+            <button class="dock-play" aria-label="Play or pause" @click=${() => this.togglePlay(n)}>${pl.playing ? '❚❚' : '▶'}</button>
+            <div class="dock-now">
+              <span class="dock-now-name">${nowName}</span>
+              <span class="dock-next-label">${nextLabel}</span>
+            </div>
+            <div class="dock-beats">
+              ${[0, 1, 2, 3].map((j) => html`<span class="beat-dot beat-dot--sm ${pl.beat === j ? (j === 0 ? 'beat-dot--accent' : 'beat-dot--active') : ''}"></span>`)}
+            </div>
+            <button class="dock-more" aria-label="Tempo and sound" @click=${() => (this.more = !this.more)}>
+              <span>${this.bpm}</span>
+              <span class="dock-more-unit">bpm</span>
+            </button>
+          </div>
+          ${this.more
+            ? html`
+                <div class="dock-more-row">
+                  <div class="dock-tempo">
+                    <button class="dock-tempo-btn" aria-label="Slower" @click=${() => this.setBpm(this.bpm - 5)}>−</button>
+                    <button class="dock-tempo-btn" aria-label="Faster" @click=${() => this.setBpm(this.bpm + 5)}>+</button>
+                  </div>
+                  <div class="bars-toggle">
+                    ${[1, 2].map(
+                      (k) => html`<button class="bar-btn bar-btn--sm ${this.bars === k ? 'bar-btn--active' : ''}" @click=${() => this.setBars(k as 1 | 2)}>
+                        ${k === 1 ? '1 bar each' : '2 bars'}
+                      </button>`,
+                    )}
+                  </div>
+                  <button class="sound-btn ${this.sound ? '' : 'sound-btn--off'}" @click=${() => (this.sound = !this.sound)}>
+                    ${this.sound ? 'sound on' : 'sound off'}
+                  </button>
+                </div>
+              `
+            : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // --- Library page ---
+
+  private renderLibraryPage() {
+    const tonic = LIBRARY_KEYS[this.libraryKeyIndex]!;
+    const entries = listPatterns().map((e) => ({ entry: e, chords: e.generate(tonic) }));
+    const hits = entries.filter(({ entry, chords }) => this.matchesLibraryQuery(entry, chords, this.libraryQuery));
+
+    const famCounts = new Map<string, number>();
+    for (const { entry } of hits) famCounts.set(entry.family, (famCounts.get(entry.family) ?? 0) + 1);
+    const familyTabs = [
+      { id: 'all', label: 'All', dot: null as string | null, count: hits.length },
+      ...FAMILY_ORDER.map((id) => ({ id, label: familyMeta(id).label, dot: familyMeta(id).dot, count: famCounts.get(id) ?? 0 })),
+    ];
+
+    const visible = this.libraryFamily === 'all' ? hits : hits.filter(({ entry }) => entry.family === this.libraryFamily);
+    const groups = FAMILY_ORDER.filter((id) => this.libraryFamily === 'all' || this.libraryFamily === id)
+      .map((id) => ({ id, ...familyMeta(id), items: visible.filter(({ entry }) => entry.family === id) }))
+      .filter((g) => g.items.length);
+    const total = visible.length;
+
+    return html`
+      <main class="main lib-main">
+        <div class="lib-intro">
+          <h1 class="lib-heading">Progressions</h1>
+          <p class="lib-sub">38 patterns from music theory, written out in any key. Tap one to load it into Play.</p>
+        </div>
+
+        <div class="lib-controls">
+          <div class="lib-search">
+            <input
+              class="lib-search-input"
+              .value=${this.libraryQuery}
+              @input=${(e: Event) => (this.libraryQuery = (e.target as HTMLInputElement).value)}
+              placeholder="Search by name, numerals or chord"
+              spellcheck="false"
+              autocomplete="off"
+            />
+            ${this.libraryQuery
+              ? html`<button class="lib-search-clear" aria-label="Clear search" @click=${() => (this.libraryQuery = '')}>×</button>`
+              : ''}
+          </div>
+          <div class="lib-families">
+            ${familyTabs.map(
+              (f) => html`
+                <button class="lib-fam ${this.libraryFamily === f.id ? 'lib-fam--active' : ''}" @click=${() => (this.libraryFamily = f.id)}>
+                  ${f.dot ? html`<span class="lib-fam-dot" style="background:${f.dot}"></span>` : ''}
+                  <span>${f.label}</span>
+                  <span class="lib-fam-count">${f.count}</span>
+                </button>
+              `,
+            )}
+          </div>
+        </div>
+
+        <div class="lib-key-bar">
+          <div class="lib-key-row">
+            <span>Key</span>
+            <span>${total === 38 ? `All 38 in ${tonic}` : `${total} of 38 in ${tonic}`}</span>
+          </div>
+          <div class="lib-key-grid">
+            ${LIBRARY_KEYS.map(
+              (k, i) => html`<button class="lib-key ${i === this.libraryKeyIndex ? 'lib-key--active' : ''}" @click=${() => (this.libraryKeyIndex = i)}>${k}</button>`,
+            )}
+          </div>
+        </div>
+
+        ${total === 0
+          ? html`
+              <div class="lib-empty">
+                <div class="lib-empty-heading">Nothing matches "${this.libraryQuery}".</div>
+                <div class="lib-empty-sub">Try a name like "blues", numerals like "ii V", or a chord like "Dm7".</div>
+                <button
+                  class="lib-empty-clear"
+                  @click=${() => {
+                    this.libraryQuery = '';
+                    this.libraryFamily = 'all';
+                  }}
+                >
+                  Show all 38
+                </button>
+              </div>
+            `
+          : groups.map(
+              (g) => html`
+                <section class="lib-section">
+                  <div class="lib-section-header">
+                    <span class="lib-section-dot" style="background:${g.dot}"></span>
+                    <span class="lib-section-label">${g.label}</span>
+                    <span class="lib-section-count">${g.items.length}</span>
+                    <span class="lib-section-desc">${g.description}</span>
+                  </div>
+                  <div class="lib-grid">
+                    ${g.items.map(({ entry, chords }) => {
+                      const loaded = this.libraryLoaded?.label === entry.label && this.libraryLoaded?.key === tonic;
+                      return html`
+                        <button
+                          class="lib-card ${loaded ? 'lib-card--loaded' : ''}"
+                          aria-label="Load ${entry.label} into Play"
+                          @click=${() => this.loadIntoPlay(entry, chords, tonic)}
+                        >
+                          <div class="lib-card-top">
+                            <div class="lib-card-names">
+                              <span class="lib-card-name">${entry.label}</span>
+                              <span class="lib-card-formula">${entry.formula}${entry.aka ? html`<span class="lib-card-aka"> · aka ${entry.aka}</span>` : ''}</span>
+                            </div>
+                            <span class="lib-card-tag">
+                              <span class="lib-card-tag-dot" style="background:${g.dot}"></span>
+                              ${g.label}
+                            </span>
+                          </div>
+                          <div class="lib-card-chords">${chords.map((c) => html`<span>${c}</span>`)}</div>
+                          <div class="lib-card-footer">
+                            <span>${entry.chordCount} chords</span>
+                            <span class="lib-card-action">${loaded ? 'Loaded ✓' : 'Load into Play →'}</span>
+                          </div>
+                        </button>
+                      `;
+                    })}
+                  </div>
+                </section>
+              `,
+            )}
+      </main>
+
+      ${this.libraryLoaded
+        ? html`
+            <div class="toast">
+              <div class="toast-inner">
+                <div class="toast-info">
+                  <span class="toast-label">Loaded ${this.libraryLoaded.label} in ${this.libraryLoaded.key}</span>
+                  <span class="toast-chords">${this.libraryLoaded.chords.join('  ')}</span>
+                </div>
+                <div class="toast-actions">
+                  <button class="toast-dismiss" aria-label="Dismiss" @click=${() => (this.libraryLoaded = null)}>×</button>
+                  <a class="toast-go" href="#/">Go to Play →</a>
+                </div>
+              </div>
+            </div>
+          `
+        : ''}
+    `;
+  }
+
   static override styles = css`
     :host {
       display: block;
@@ -577,6 +940,7 @@ export class AnchordApp extends LitElement {
     }
     button {
       font: inherit;
+      -webkit-tap-highlight-color: transparent;
     }
     input:focus {
       outline: none;
@@ -598,65 +962,69 @@ export class AnchordApp extends LitElement {
       width: 100%;
       margin: 0 auto;
       box-sizing: border-box;
-      padding: 32px clamp(20px, 4vw, 64px) 0;
+      padding: clamp(16px, 3vw, 28px) clamp(16px, 4vw, 64px) 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 20px;
-      flex-wrap: wrap;
+      gap: 16px;
     }
     .logo {
       font-family: 'Big Shoulders Display', sans-serif;
       font-weight: 900;
-      font-size: 32px;
+      font-size: clamp(26px, 5vw, 32px);
       letter-spacing: -0.03em;
+      text-decoration: none;
+      color: #151515;
     }
-    .zones {
+    .nav {
       display: flex;
       gap: 4px;
-      background: #e6e3dc;
-      border-radius: 999px;
-      padding: 4px;
+      font-size: 13px;
     }
+    .nav-link {
+      height: 44px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      text-decoration: none;
+      color: #7a7770;
+      box-shadow: none;
+    }
+    .nav-link--active {
+      color: #151515;
+      box-shadow: inset 0 -2px 0 #151515;
+    }
+
     .zone-btn {
       white-space: nowrap;
       border: 0;
-      cursor: pointer;
-      padding: 10px 18px;
-      border-radius: 999px;
+      height: 44px;
+      box-sizing: border-box;
       background: transparent;
-      color: #151515;
+      cursor: pointer;
+      color: #7a7770;
       font-family: 'DM Mono', monospace;
       font-size: 13px;
       display: flex;
-      gap: 8px;
+      gap: 6px;
       align-items: baseline;
+      box-shadow: none;
+      transition: color 0.15s, box-shadow 0.15s;
     }
     .zone-btn--active {
-      background: #151515;
-      color: #f3f1ec;
+      color: #151515;
+      box-shadow: inset 0 -2px 0 #151515;
     }
     .zone-btn__range {
-      opacity: 0.55;
       font-size: 11px;
-    }
-
-    .header-controls {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
+      color: #a9a59c;
     }
 
     .color-lean {
-      box-sizing: border-box;
-      height: 52px;
-      border-radius: 999px;
-      border: 1.5px solid #e6e3dc;
-      padding: 0 18px 0 16px;
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      height: 44px;
     }
     .color-lean__label {
       font-family: 'DM Mono', monospace;
@@ -665,8 +1033,7 @@ export class AnchordApp extends LitElement {
       white-space: nowrap;
     }
     .color-lean__dot-btn {
-      width: 22px;
-      height: 36px;
+      height: 44px;
       border: 0;
       background: transparent;
       cursor: pointer;
@@ -684,7 +1051,7 @@ export class AnchordApp extends LitElement {
     .color-lean__dot--selected {
       width: 12px;
       height: 12px;
-      box-shadow: 0 0 0 3px #f3f1ec, 0 0 0 4.5px #151515;
+      box-shadow: 0 0 0 3px #fff, 0 0 0 4.5px #151515;
     }
 
     .main {
@@ -692,10 +1059,8 @@ export class AnchordApp extends LitElement {
       width: 100%;
       margin: 0 auto;
       box-sizing: border-box;
-      padding: 20px clamp(20px, 4vw, 64px) 160px;
       display: flex;
       flex-direction: column;
-      gap: 20px;
       flex: 1;
     }
 
@@ -704,15 +1069,16 @@ export class AnchordApp extends LitElement {
       flex-direction: column;
       gap: 10px;
     }
-    .input-bar {
+    .input-card {
+      background: #fff;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
+      overflow: hidden;
+    }
+    .input-row {
       display: flex;
       align-items: center;
       gap: 16px;
-      background: #fff;
-      border-radius: 20px;
-      padding: 0 14px 0 28px;
-      height: 88px;
-      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
+      box-sizing: border-box;
     }
     .input {
       flex: 1;
@@ -722,7 +1088,6 @@ export class AnchordApp extends LitElement {
       font-family: 'Big Shoulders Display', sans-serif;
       font-weight: 700;
       letter-spacing: 0.01em;
-      font-size: 40px;
       color: #151515;
     }
     .input-count {
@@ -733,6 +1098,7 @@ export class AnchordApp extends LitElement {
     .input-clear {
       width: 44px;
       height: 44px;
+      flex: none;
       border-radius: 50%;
       border: 0;
       background: #f3f1ec;
@@ -743,6 +1109,18 @@ export class AnchordApp extends LitElement {
     .input-clear:hover {
       background: #151515;
       color: #fff;
+    }
+    .input-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      box-sizing: border-box;
+      box-shadow: inset 0 1px 0 #eeebe5;
+    }
+    .zones {
+      display: flex;
+      align-items: center;
     }
     .input-hint-row {
       display: flex;
@@ -762,7 +1140,7 @@ export class AnchordApp extends LitElement {
       flex-direction: column;
       align-items: flex-start;
       gap: 28px;
-      padding: clamp(24px, 6vh, 72px) 0 0;
+      padding: clamp(32px, 8vh, 96px) 0 0;
     }
     .empty-heading {
       font-family: 'Big Shoulders Display', sans-serif;
@@ -823,6 +1201,18 @@ export class AnchordApp extends LitElement {
       font-size: 20px;
       line-height: 1.1;
     }
+    .browse-library {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 48px;
+      padding: 0 20px;
+      border-radius: 999px;
+      background: #151515;
+      color: #f3f1ec;
+      text-decoration: none;
+      font-size: 13px;
+    }
     .empty-known {
       font-size: 12px;
       color: #7a7770;
@@ -831,8 +1221,6 @@ export class AnchordApp extends LitElement {
 
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-      gap: 20px;
     }
     .card {
       position: relative;
@@ -840,7 +1228,6 @@ export class AnchordApp extends LitElement {
       border: 2px solid transparent;
       background: transparent;
       border-radius: 14px;
-      padding: 18px 22px 24px;
       cursor: pointer;
       display: flex;
       flex-direction: column;
@@ -849,6 +1236,7 @@ export class AnchordApp extends LitElement {
       color: #151515;
       font-family: 'DM Mono', monospace;
       transition: opacity 0.25s, background 0.2s, border-color 0.2s;
+      box-sizing: border-box;
     }
     .card:hover {
       background: #fff;
@@ -861,14 +1249,18 @@ export class AnchordApp extends LitElement {
       align-self: stretch;
       display: flex;
       justify-content: space-between;
+      align-items: baseline;
       gap: 8px;
-      font-size: 12px;
-      color: #7a7770;
+      font-size: 13px;
+      color: #55524c;
+    }
+    .card-row span:first-child {
+      font-weight: 500;
+      color: #151515;
     }
     .card-name {
       font-family: 'Big Shoulders Display', sans-serif;
       font-weight: 900;
-      font-size: 64px;
       line-height: 1;
       white-space: nowrap;
     }
@@ -876,8 +1268,6 @@ export class AnchordApp extends LitElement {
       color: #9a978f;
     }
     .card-unknown {
-      width: 172px;
-      height: 250px;
       margin: 6px 0 0;
       box-sizing: border-box;
       border: 2px dashed #c9c5bc;
@@ -1100,6 +1490,10 @@ export class AnchordApp extends LitElement {
       background: #35353a;
       transition: background 0.08s;
     }
+    .beat-dot--sm {
+      width: 8px;
+      height: 8px;
+    }
     .beat-dot--active {
       background: #9a978f;
     }
@@ -1143,6 +1537,10 @@ export class AnchordApp extends LitElement {
       font-size: 12px;
       white-space: nowrap;
     }
+    .bar-btn--sm {
+      padding: 0 12px;
+      height: 38px;
+    }
     .bar-btn--active {
       background: #f3f1ec;
       color: #151515;
@@ -1160,6 +1558,497 @@ export class AnchordApp extends LitElement {
     }
     .sound-btn--off {
       color: #7a7770;
+    }
+
+    /* Mobile dock playback bar */
+    .dock {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 10;
+      background: #f3f1ec;
+      box-shadow: 0 -1px 0 #e6e3dc;
+      padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    }
+    .dock-inner {
+      background: #151515;
+      color: #f3f1ec;
+      border-radius: 20px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .dock-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .dock-play {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 0;
+      background: #f3f1ec;
+      color: #151515;
+      cursor: pointer;
+      font-size: 16px;
+      flex: none;
+    }
+    .dock-now {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .dock-now-name {
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 900;
+      font-size: 24px;
+      line-height: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dock-next-label {
+      font-size: 11px;
+      color: #9a978f;
+      white-space: nowrap;
+    }
+    .dock-beats {
+      display: flex;
+      gap: 5px;
+      flex: none;
+    }
+    .dock-more {
+      flex: none;
+      height: 44px;
+      min-width: 44px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 0;
+      box-shadow: inset 0 0 0 1.5px #4a4a50;
+      background: transparent;
+      color: #f3f1ec;
+      cursor: pointer;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.15;
+    }
+    .dock-more-unit {
+      font-size: 9px;
+      color: #9a978f;
+    }
+    .dock-more-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 4px 4px;
+      box-shadow: inset 0 1px 0 #2a2a2f;
+    }
+    .dock-tempo {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .dock-tempo-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 1.5px solid #4a4a50;
+      background: transparent;
+      cursor: pointer;
+      color: #f3f1ec;
+      font-size: 16px;
+    }
+
+    /* Library page */
+    .lib-main {
+      padding: clamp(28px, 6vh, 64px) clamp(16px, 4vw, 64px) 180px;
+      gap: 28px;
+    }
+    .lib-intro {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .lib-heading {
+      margin: 0;
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 900;
+      font-size: clamp(56px, 9vw, 120px);
+      line-height: 0.88;
+      letter-spacing: -0.01em;
+    }
+    .lib-sub {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.6;
+      color: #55524c;
+      max-width: 520px;
+    }
+    .lib-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .lib-search {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #fff;
+      border-radius: 16px;
+      padding: 0 10px 0 22px;
+      height: 64px;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
+    }
+    .lib-search-input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      background: transparent;
+      font-family: 'DM Mono', monospace;
+      font-size: 17px;
+      color: #151515;
+    }
+    .lib-search-clear {
+      width: 44px;
+      height: 44px;
+      flex: none;
+      border-radius: 50%;
+      border: 0;
+      background: #f3f1ec;
+      cursor: pointer;
+      font-size: 18px;
+      color: #151515;
+    }
+    .lib-families {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .lib-fam {
+      flex: none;
+      height: 44px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 0;
+      box-shadow: inset 0 0 0 1.5px #d6d2c9;
+      background: transparent;
+      color: #151515;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .lib-fam--active {
+      box-shadow: inset 0 0 0 1.5px #151515;
+      background: #151515;
+      color: #f3f1ec;
+    }
+    .lib-fam-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+    .lib-fam-count {
+      opacity: 0.55;
+      font-size: 11px;
+    }
+    .lib-key-bar {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      background: #f3f1ec;
+      padding: 12px 0 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 1px 0 #e6e3dc;
+    }
+    .lib-key-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #7a7770;
+    }
+    .lib-key-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 4px;
+      background: #e6e3dc;
+      border-radius: 14px;
+      padding: 4px;
+    }
+    .lib-key {
+      height: 44px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: #151515;
+      cursor: pointer;
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 700;
+      font-size: 22px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .lib-key--active {
+      background: #151515;
+      color: #f3f1ec;
+    }
+    .lib-empty {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 18px;
+      padding: 40px 0;
+    }
+    .lib-empty-heading {
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 900;
+      font-size: 44px;
+      line-height: 1;
+    }
+    .lib-empty-sub {
+      font-size: 14px;
+      color: #55524c;
+    }
+    .lib-empty-clear {
+      height: 48px;
+      padding: 0 20px;
+      border-radius: 999px;
+      border: 2px solid #151515;
+      background: transparent;
+      cursor: pointer;
+      font-size: 13px;
+      color: #151515;
+    }
+    .lib-section {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding-top: 12px;
+    }
+    .lib-section-header {
+      display: flex;
+      align-items: baseline;
+      gap: 6px 14px;
+      flex-wrap: wrap;
+    }
+    .lib-section-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .lib-section-label {
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 900;
+      font-size: 34px;
+      line-height: 1;
+      margin-left: 10px;
+    }
+    .lib-section-count {
+      font-size: 12px;
+      color: #7a7770;
+      margin-left: 8px;
+    }
+    .lib-section-desc {
+      font-size: 12px;
+      color: #7a7770;
+    }
+    .lib-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+      gap: 14px;
+    }
+    .lib-card {
+      text-align: left;
+      border: 0;
+      border-radius: 14px;
+      padding: 20px 22px 16px;
+      background: #fff;
+      color: #151515;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06);
+      transition: background 0.2s, color 0.2s, transform 0.12s;
+    }
+    .lib-card:active {
+      transform: scale(0.985);
+    }
+    .lib-card--loaded {
+      background: #151515;
+      color: #f3f1ec;
+    }
+    .lib-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .lib-card-names {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .lib-card-name {
+      font-size: 17px;
+      font-weight: 500;
+      line-height: 1.25;
+    }
+    .lib-card-formula {
+      font-size: 12px;
+      color: #7a7770;
+      line-height: 1.5;
+    }
+    .lib-card--loaded .lib-card-formula {
+      color: #a9a59c;
+    }
+    .lib-card-aka {
+      opacity: 0.8;
+    }
+    .lib-card-tag {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 999px;
+      box-shadow: inset 0 0 0 1px #e6e3dc;
+      font-size: 11px;
+      color: #7a7770;
+    }
+    .lib-card--loaded .lib-card-tag {
+      box-shadow: inset 0 0 0 1px #3a3a3a;
+      color: #a9a59c;
+    }
+    .lib-card-tag-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+    .lib-card-chords {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 16px;
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 700;
+      font-size: 34px;
+      line-height: 1.1;
+      letter-spacing: 0.01em;
+    }
+    .lib-card-footer {
+      margin-top: auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-top: 12px;
+      box-shadow: inset 0 1px 0 #eeebe5;
+      font-size: 12px;
+      color: #7a7770;
+    }
+    .lib-card--loaded .lib-card-footer {
+      box-shadow: inset 0 1px 0 #333;
+      color: #a9a59c;
+    }
+    .lib-card-action {
+      font-weight: 500;
+      color: #151515;
+    }
+    .lib-card--loaded .lib-card-action {
+      color: #f3f1ec;
+    }
+
+    .toast {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 0 16px calc(16px + env(safe-area-inset-bottom));
+      display: flex;
+      justify-content: center;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .toast-inner {
+      pointer-events: auto;
+      width: 100%;
+      max-width: 680px;
+      box-sizing: border-box;
+      background: #151515;
+      color: #f3f1ec;
+      border-radius: 18px;
+      padding: 14px 14px 14px 22px;
+      display: flex;
+      align-items: center;
+      gap: 12px 16px;
+      flex-wrap: wrap;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+    }
+    .toast-info {
+      flex: 1 1 220px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .toast-label {
+      font-size: 12px;
+      color: #a9a59c;
+    }
+    .toast-chords {
+      font-family: 'Big Shoulders Display', sans-serif;
+      font-weight: 700;
+      font-size: 24px;
+      line-height: 1.15;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .toast-actions {
+      display: flex;
+      gap: 8px;
+      flex: none;
+    }
+    .toast-dismiss {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      border: 0;
+      background: transparent;
+      box-shadow: inset 0 0 0 1.5px #3a3a3a;
+      color: #f3f1ec;
+      cursor: pointer;
+      font-size: 18px;
+    }
+    .toast-go {
+      height: 48px;
+      padding: 0 22px;
+      border-radius: 999px;
+      background: #f3f1ec;
+      color: #151515;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
     }
   `;
 }

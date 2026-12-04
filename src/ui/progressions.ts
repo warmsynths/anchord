@@ -36,6 +36,46 @@ export const EXAMPLE_PROGRESSIONS: ExampleProgression[] = EXAMPLE_SPECS.map(({ p
   return { label: friendlyLabel(meta), tokens: fromPattern(pattern, tonic).join(' ') };
 });
 
+/** Display spelling for each of the 12 keys, picked for readability (flats where conventionally used). */
+export const LIBRARY_KEYS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+export const FAMILY_ORDER = ['cadence', 'turnaround', 'launcher', 'pop', 'blues'] as const;
+
+export const FAMILY_META: Record<(typeof FAMILY_ORDER)[number], { label: string; description: string; dot: string }> = {
+  cadence: { label: 'Cadence', description: 'Endings that resolve home', dot: '#5ea8f2' },
+  turnaround: { label: 'Turnaround', description: 'Loops that lead back to the top', dot: '#ea83b1' },
+  launcher: { label: 'Launcher', description: 'Set up the next section', dot: '#d6a13c' },
+  pop: { label: 'Pop', description: 'Four-chord loops and their cousins', dot: '#5dc07b' },
+  blues: { label: 'Blues', description: 'The dominant-seventh blues turnaround', dot: '#151515' },
+};
+
+export interface ProgressionEntry {
+  label: string;
+  /** A second alias, shown as "aka", when the pattern has one beyond its main label. */
+  aka?: string;
+  family: string;
+  /** Roman-numeral formula (first alternative of each degree), joined for display. */
+  formula: string;
+  chordCount: number;
+  generate(tonic: string): string[];
+}
+
+/** The full 38-pattern catalogue, for a browsable/searchable library -- same source as EXAMPLE_PROGRESSIONS and detectPattern. */
+export function listPatterns(): ProgressionEntry[] {
+  return ALL_PATTERNS.map((p) => {
+    const label = friendlyLabel(p);
+    const aka = [p.name, ...p.aliases].find((c) => c !== label && !c.includes('–'));
+    return {
+      label,
+      aka,
+      family: p.family,
+      formula: p.numerals.map((n) => n.split('|')[0]).join('–'),
+      chordCount: p.numerals.length,
+      generate: (tonic: string) => fromPattern(p.name, tonic),
+    };
+  });
+}
+
 export interface DetectedPattern {
   label: string;
   tonic: string;

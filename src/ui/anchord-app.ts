@@ -406,7 +406,7 @@ export class AnchordApp extends LitElement {
     this.player.strum(voicing, true);
   }
 
-  private onCardClick(i: number, known: boolean): void {
+  private onCardClick(i: number, known: boolean, voicing: Voicing | null): void {
     if (this.playing) {
       this.focusIndex = i;
       this.t0 = Date.now();
@@ -415,6 +415,7 @@ export class AnchordApp extends LitElement {
     if (!known) return;
     this.sel = this.sel === i ? null : i;
     this.focusIndex = i;
+    if (voicing) this.auditionVoicing(voicing);
   }
 
   private loadIntoPlay(entry: { label: string }, chords: string[], key: string): void {
@@ -657,7 +658,7 @@ export class AnchordApp extends LitElement {
               class="card ${isCurrent ? 'card--current' : ''}"
               data-card=${i}
               style="opacity:${op};padding:${cardPad}"
-              @click=${() => this.onCardClick(i, card.known)}
+              @click=${() => this.onCardClick(i, card.known, card.voicing)}
             >
               <div class="card-row">
                 <span>${String(i + 1).padStart(2, '0')}</span>

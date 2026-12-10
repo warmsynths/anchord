@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assertValidVoicing } from './voicing.ts';
 import { DATASET, voicingsFor } from './dataset.ts';
-import { unexpectedPitchClass } from '../../scripts/pitchCheck.ts';
+import { missingDefiningTone, unexpectedPitchClass } from '../../scripts/pitchCheck.ts';
 
 describe('DATASET', () => {
   it('is non-empty and every shape is independently valid', () => {
@@ -12,7 +12,12 @@ describe('DATASET', () => {
   });
 
   it('never sounds a pitch class foreign to its own symbol (catches source-data errors like a mistranscribed shape)', () => {
-    const offenders = DATASET.filter((v) => unexpectedPitchClass(v.symbol, v.frets) !== null).map((v) => v.symbol);
+    const offenders = DATASET.filter((v) => unexpectedPitchClass(v.symbol, v.chord.root, v.chord.quality, v.frets) !== null).map((v) => v.symbol);
+    expect(offenders).toEqual([]);
+  });
+
+  it('always sounds the tone that makes it more than a plain triad, when its symbol claims one', () => {
+    const offenders = DATASET.filter((v) => missingDefiningTone(v.symbol, v.frets)).map((v) => v.symbol);
     expect(offenders).toEqual([]);
   });
 

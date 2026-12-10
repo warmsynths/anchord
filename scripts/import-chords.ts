@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import chordsDb from '@tombatossals/chords-db/lib/guitar.json' with { type: 'json' };
 import { parseChordSymbol } from '../src/engine/chordSymbol.ts';
 import { assertValidVoicing } from '../src/engine/voicing.ts';
-import { unexpectedPitchClass } from './pitchCheck.ts';
+import { missingDefiningTone, unexpectedPitchClass } from './pitchCheck.ts';
 import type { Barre, Finger, FretPosition, Voicing } from '../src/engine/types.ts';
 
 interface DbPosition {
@@ -134,8 +134,13 @@ function convertPosition(root: string, suffix: string, pos: DbPosition): Voicing
     return null;
   }
 
-  if (unexpectedPitchClass(symbol, voicing.frets) !== null) {
+  if (unexpectedPitchClass(symbol, chord.root, chord.quality, voicing.frets) !== null) {
     recordSkip(`sounds an unexpected pitch class for "${symbol}" (likely a source-data error)`);
+    return null;
+  }
+
+  if (missingDefiningTone(symbol, voicing.frets)) {
+    recordSkip(`doesn't sound the tone that makes it "${symbol}" rather than a plain triad (likely a source-data error)`);
     return null;
   }
 

@@ -2,6 +2,9 @@ import type { Finger, StringIndex, Voicing } from './types.ts';
 
 export const STRINGS: readonly StringIndex[] = [0, 1, 2, 3, 4, 5];
 
+/** MIDI note number of each open string in standard tuning, low E .. high E. */
+export const OPEN_STRING_MIDI: readonly number[] = [40, 45, 50, 55, 59, 64];
+
 /** A finger actually in use on a string: not muted, and not an unfretted open string. */
 export interface FrettedNote {
   string: StringIndex;

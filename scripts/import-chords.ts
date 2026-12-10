@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import chordsDb from '@tombatossals/chords-db/lib/guitar.json' with { type: 'json' };
 import { parseChordSymbol } from '../src/engine/chordSymbol.ts';
 import { assertValidVoicing } from '../src/engine/voicing.ts';
+import { unexpectedPitchClass } from './pitchCheck.ts';
 import type { Barre, Finger, FretPosition, Voicing } from '../src/engine/types.ts';
 
 interface DbPosition {
@@ -132,6 +133,12 @@ function convertPosition(root: string, suffix: string, pos: DbPosition): Voicing
     recordSkip(`failed validation: ${(e as Error).message}`);
     return null;
   }
+
+  if (unexpectedPitchClass(symbol, voicing.frets) !== null) {
+    recordSkip(`sounds an unexpected pitch class for "${symbol}" (likely a source-data error)`);
+    return null;
+  }
+
   return voicing;
 }
 

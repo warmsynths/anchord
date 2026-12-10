@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assertValidVoicing } from './voicing.ts';
 import { DATASET, voicingsFor } from './dataset.ts';
+import { unexpectedPitchClass } from '../../scripts/pitchCheck.ts';
 
 describe('DATASET', () => {
   it('is non-empty and every shape is independently valid', () => {
@@ -8,6 +9,11 @@ describe('DATASET', () => {
     for (const voicing of DATASET) {
       expect(() => assertValidVoicing(voicing)).not.toThrow();
     }
+  });
+
+  it('never sounds a pitch class foreign to its own symbol (catches source-data errors like a mistranscribed shape)', () => {
+    const offenders = DATASET.filter((v) => unexpectedPitchClass(v.symbol, v.frets) !== null).map((v) => v.symbol);
+    expect(offenders).toEqual([]);
   });
 
   it('covers every chord in the example progression with more than one voicing', () => {

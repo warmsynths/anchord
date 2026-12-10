@@ -1,7 +1,5 @@
+import { OPEN_STRING_MIDI } from '../engine/voicing.ts';
 import type { Voicing } from '../engine/types.ts';
-
-/** MIDI note number of each open string, low E .. high E. */
-const OPEN_MIDI = [40, 45, 50, 55, 59, 64];
 
 function midiToFrequency(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -52,7 +50,7 @@ export class StrumPlayer {
       const fret = voicing.frets[s];
       if (fret === 'x') continue;
       const start = startAll + plucked++ * (accent ? 0.016 : 0.01);
-      const freq = midiToFrequency(OPEN_MIDI[s]! + fret);
+      const freq = midiToFrequency(OPEN_STRING_MIDI[s]! + fret);
 
       const osc = ctx.createOscillator();
       const lowpass = ctx.createBiquadFilter();

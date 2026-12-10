@@ -398,6 +398,14 @@ export class AnchordApp extends LitElement {
     this.overrides = { ...this.overrides, [this.overrideKey(selIdx, token)]: j };
   }
 
+  /** Strums a single voicing on its own, e.g. to preview an alternative fingering while browsing the swap tray. */
+  private auditionVoicing(voicing: Voicing): void {
+    if (!this.sound) return;
+    this.player.ensureStarted();
+    this.player.resume();
+    this.player.strum(voicing, true);
+  }
+
   private onCardClick(i: number, known: boolean): void {
     if (this.playing) {
       this.focusIndex = i;
@@ -696,9 +704,11 @@ export class AnchordApp extends LitElement {
             (opt) => html`
               <button
                 class="swap-option ${opt.isCurrent ? 'swap-option--active' : ''}"
+                title="Play this fingering and switch to it"
                 @click=${() => {
                   const candidates = swap.options.map((o) => o.voicing);
                   this.pickVoicing(selIdx, swap.token, candidates, opt.voicing);
+                  this.auditionVoicing(opt.voicing);
                 }}
               >
                 <span class="swap-name">${opt.voicing.symbol}</span>

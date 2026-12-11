@@ -57,11 +57,22 @@ function candidatesForStep(
  * At colorLean 2 (default) the lean term is 0 for every shape -- no bias.
  * Below 2 a plain triad earns a bonus (and a colour shape an equal
  * penalty); above 2 it's reversed, more strongly the further from 2.
+ *
+ * The multiplier is 8, not a token nudge: a "colour" shape that's also
+ * notably easier to play than the plain triad it replaces (an open add9/6th
+ * shape standing in for a barre chord, say) can out-score that triad on
+ * difficulty and transition smoothness alone by several points before lean
+ * even enters it, per WEIGHTS and `difficulty()`. 8 is tuned to be the
+ * smallest value that reliably lets colorLean 0/4 win that fight for
+ * ordinary progressions, so "plain" and "all the colour" actually produce
+ * plain and colourful results instead of being out-voted by a shape that
+ * merely happens to be easy -- while 1 and 3 stay gentler nudges rather
+ * than an instant swing to the extreme.
  */
 export function selectionBonus(v: Voicing, config: EngineConfig): number {
   const isPlain = PLAIN_QUALITIES.has(v.chord.quality);
   const lean = config.colorLean;
-  const colorBonus = (isPlain ? 2 - lean : lean - 2) * 1.5;
+  const colorBonus = (isPlain ? 2 - lean : lean - 2) * 8;
   return colorBonus - DIFFICULTY_WEIGHT * difficulty(v);
 }
 
